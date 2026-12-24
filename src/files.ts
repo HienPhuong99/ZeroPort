@@ -5,6 +5,7 @@ const HIGH = 8 << 20
 
 /** Resolves when the channel has room again, or is closed: waiting on a dead one would never end. */
 export const drained = (ch: RTCDataChannel) => new Promise<void>((res) => {
+  if (ch.readyState !== 'open') return res()
   const done = () => { ch.removeEventListener('bufferedamountlow', done); ch.removeEventListener('close', done); res() }
   ch.addEventListener('bufferedamountlow', done)
   ch.addEventListener('close', done)
@@ -36,6 +37,7 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
     if (typeof data === 'string') {
       if (rx) await rx.sink.close(false) // the sender started over
       rx = null
+      name = ''
       const h = JSON.parse(data), size = Number(h.size)
       name = String(h.name)
       if (!Number.isSafeInteger(size) || size < 0) throw new Error('bad header')

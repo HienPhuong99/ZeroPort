@@ -530,10 +530,10 @@ async function record(id: number) {
 }
 
 function stopRecord(id: number) {
-  if (wantRec === id) wantRec = 0
-  if (rec?.id !== id) return
-  rec.stop()
-  rec = null
+  if (rec?.id === id) { rec.stop(); rec = null }
+  if (wantRec !== id) return
+  wantRec = 0
+  releaseCapture() // the TV hung up before the cast was under way and nobody is watching
 }
 
 async function attachMedia(s: Session) {

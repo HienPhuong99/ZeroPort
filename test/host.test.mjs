@@ -56,7 +56,8 @@ const zp = new Proxy({
   filePick: async () => picked, fileRead: async (_id, _o, n) => new Uint8Array(n), fileDone: async (id) => { done.push(id) },
   fileOpen: async (name) => { opened.push(name); return 1 }, fileWrite: async () => { throw new Error('ENOSPC: no space left on device') }, fileClose: async () => {},
 }, { get: (o, k) => o[k] ?? (() => {}) })
-let toHost = () => {}
+let toHost = () => {}, cast = () => {}
+zp.onCast = (f) => { cast = f }
 Object.assign(globalThis, {
   window: { zp }, zp, RTCPeerConnection: PC,
   __signal: { link: () => ({ send() {}, onMsg: (f) => { toHost = f } }), supa: { rpc() {} } },
@@ -134,6 +135,18 @@ test('a dead capture (display unplugged) is replaced for the next viewer', async
   dead.onended() // the browser reports it a moment later: the first viewer moves over too
   await until(() => x.pc.senders[0].track.readyState === 'live', 'first viewer recovered')
   await x.bye(); await y.bye()
+  assert.equal(live(), 0)
+})
+
+test('a TV that hangs up while its recording is starting leaves nothing captured', async () => {
+  globalThis.MediaRecorder = { isTypeSupported: () => true }
+  globalThis.MediaStream = class {}
+  globalThis.document = { createElement: () => ({ play: () => sleep(100) }) }
+  cast('begin', 1)
+  await until(() => live() === 1, 'capture')
+  await sleep(20) // now waiting in play()
+  cast('end', 1)
+  await sleep(150)
   assert.equal(live(), 0)
 })
 
