@@ -108,6 +108,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   })
 
   let noteTimer = 0
+  let closed = false
   function say(text: string, ms = 4000) {
     note.textContent = text
     note.hidden = false
@@ -219,7 +220,9 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }
   const norm = (e: { clientX: number; clientY: number }) => {
     const r = video.getBoundingClientRect()
-    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }
+    if (r.width <= 0 || r.height <= 0) return { x: cur.x, y: cur.y }
+    const clamp = (v: number) => Math.min(1, Math.max(0, v))
+    return { x: clamp((e.clientX - r.left) / r.width), y: clamp((e.clientY - r.top) / r.height) }
   }
   function follow() { // when zoomed in, scroll the picture so the remote cursor stays in view
     if (zoom === 1) return
@@ -311,7 +314,9 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     if (Math.hypot(p.x - p.x0, p.y - p.y0) > 8) { moved = true; clearTimeout(longPress) }
     if (pts.size === 1 && moved) {
       if (trackpad) {
-        const r = video.getBoundingClientRect(), speed = 1.4 * Math.sqrt(zoom) // finer control when zoomed in
+        const r = video.getBoundingClientRect()
+        if (r.width <= 0 || r.height <= 0) return
+        const speed = 1.4 * Math.sqrt(zoom) // finer control when zoomed in
         moveTo(cur.x + (dx * speed) / r.width, cur.y + (dy * speed) / r.height)
         follow()
       } else { const n = norm(e); moveTo(n.x, n.y) }
@@ -409,6 +414,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   stage.addEventListener('drop', (e) => { e.preventDefault(); upload(e.dataTransfer?.files) }, sig)
 
   function screenshot() {
+    if (!video.videoWidth || !video.videoHeight) return say('Chưa có hình ảnh để chụp')
     const c = Object.assign(document.createElement('canvas'), { width: video.videoWidth, height: video.videoHeight })
     c.getContext('2d')!.drawImage(video, 0, 0)
     c.toBlob((b) => { if (b) void download(b, `zeroport-${stamp()}.png`).then(() => { if ((window as any).zpAndroid) say('Đã lưu ảnh vào Downloads/ZeroPort') }, () => say('Lưu ảnh thất bại')) })
@@ -416,12 +422,20 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   let rec: MediaRecorder | null = null
   function toggleRec() {
     if (rec) { rec.stop(); rec = null; return }
+    if (!video.srcObject) return say('Chưa có luồng hình để ghi')
     const parts: Blob[] = []
     // ponytail: recording is buffered in memory until stopped; write to disk in chunks if hours-long recordings matter.
-    const r = (rec = new MediaRecorder(video.srcObject as MediaStream))
-    r.ondataavailable = (e) => parts.push(e.data)
-    r.onstop = () => void download(new Blob(parts, { type: r.mimeType }), `zeroport-${stamp()}.${r.mimeType.includes('mp4') ? 'mp4' : 'webm'}`).then(() => say('Đã lưu bản ghi'), () => say('Lưu bản ghi thất bại'))
-    r.start(1000)
+    let r: MediaRecorder
+    try {
+      r = new MediaRecorder(video.srcObject as MediaStream)
+      r.ondataavailable = (e) => parts.push(e.data)
+      r.onstop = () => void download(new Blob(parts, { type: r.mimeType }), `zeroport-${stamp()}.${r.mimeType.includes('mp4') ? 'mp4' : 'webm'}`).then(() => say('Đã lưu bản ghi'), () => say('Lưu bản ghi thất bại'))
+      r.start(1000)
+    } catch {
+      rec = null
+      return say('Không ghi hình được trên trình duyệt này')
+    }
+    rec = r
     say('● Đang ghi hình — vào Thêm → Dừng ghi để lưu')
   }
 
@@ -515,6 +529,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
 
   async function showWol() {
     const others = (await listHosts()).filter((h) => h.hostId !== host.hostId && h.macs?.length)
+    if (closed) return
     panel.innerHTML = `<strong>Đánh thức máy khác (Wake-on-LAN)</strong>
       <div class="sub" style="margin:6px 0 12px">Nhờ <b>${esc(host.name)}</b> gửi gói đánh thức vào mạng LAN của nó.</div>
       ${others.map((h) => `<button data-w="${esc(h.macs!.join(','))}" class="witem"><span>${esc(h.name)}</span><span class="sub">${esc(h.macs![0])}</span></button>`).join('')
@@ -535,7 +550,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       remote.send({ t: 'wol', macs: [mac] })
       panel.close()
     })
-    panel.showModal()
+    if (!panel.open) panel.showModal()
   }
 
   // ---- M7: cast the host's screen to a TV on its network (electron/cast.js) ----------------------
@@ -690,7 +705,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       remote.send({ t: 'quality', ...QUALITY[qName] })
       // The codec is fixed when the connection is negotiated, so switching AV1 on or off means reconnecting.
       if (!!host.prefer444 !== wantAv1) {
-        void saveHost({ ...host, prefer444: (host.prefer444 = wantAv1) }).then(() => { close(); openSession(host, onClose, qName) })
+        void saveHost({ ...host, prefer444: (host.prefer444 = wantAv1) }).then(() => { if (closed) return; close(false); openSession(host, onClose, qName) })
       }
     }
     else if (b.dataset.d) remote.send({ t: 'display', id: b.dataset.d })
@@ -748,7 +763,8 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     const report = await pc.getStats()
     report.forEach((r: any) => {
       if (r.type === 'inbound-rtp' && r.kind === 'video') {
-        const kbps = prev.t ? ((r.bytesReceived - prev.bytes) * 8) / (r.timestamp - prev.t) : 0
+        const dt = r.timestamp - prev.t, dBytes = r.bytesReceived - prev.bytes
+        const kbps = prev.t && dt > 0 && dBytes >= 0 ? (dBytes * 8) / dt : 0
         prev = { bytes: r.bytesReceived, t: r.timestamp }
         const codec = report.get(r.codecId)?.mimeType?.split('/')[1] ?? '?'
         line = `${r.frameWidth}x${r.frameHeight} ${Math.round(r.framesPerSecond ?? 0)}fps ${codec} ${Math.round(kbps)}kbps` + line
@@ -770,9 +786,14 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     history.pushState({ zp: 'session' }, '')
   }, sig)
 
-  function close() {
+  function close(notify = true) {
+    if (closed) return
+    closed = true
+    clearTimeout(noteTimer)
+    clearTimeout(longPress)
     releaseAll()
-    rec?.stop()
+    if (rec && rec.state !== 'inactive') rec.stop()
+    rec = null
     if (!anno.hidden) remote.send({ t: 'anno', close: true })
     offTcp?.()
     zp?.tcpCloseAll(tcpSid)
@@ -783,12 +804,13 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     clearInterval(tick)
     ac.abort()
     remote.close()
+    video.srcObject = null
     // Closed by a button: neutralise the entry Back would have used. (history.back() here would land on the next
     // session's entry when reopening at once — codec switch — and close that one.)
     if (history.state?.zp === 'session') history.replaceState(null, '')
     if (document.fullscreenElement) void document.exitFullscreen()
     root.hidden = true
     root.innerHTML = ''
-    onClose()
+    if (notify) onClose()
   }
 }
