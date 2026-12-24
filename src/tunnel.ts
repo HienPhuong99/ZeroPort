@@ -1,5 +1,7 @@
 // Framed TCP-over-DataChannel multiplexor (P2, controller Electron ↔ host).
 // Wire format: [type:1][connId:u32be][payload...]. Types: 1=OPEN(u16be port), 2=DATA, 3=CLOSE.
+import { drained } from './files.ts'
+
 export const T_OPEN = 1, T_DATA = 2, T_CLOSE = 3
 const CHUNK = 16 * 1024
 // A data channel throws (and the bytes are gone) once ~16 MB is queued, which would silently corrupt a TCP stream.
@@ -31,18 +33,13 @@ export function makeTunnel(ch: RTCDataChannel, h: TunnelHandlers) {
     else if (type === T_DATA) h.onData(id, new Uint8Array(e.data, 5))
     else if (type === T_CLOSE) h.onClose(id)
   }
-  const drained = () => new Promise<void>((res) => {
-    const done = () => { ch.removeEventListener('bufferedamountlow', done); ch.removeEventListener('close', done); res() }
-    ch.addEventListener('bufferedamountlow', done)
-    ch.addEventListener('close', done)
-  })
   // One queue for all connections: frames keep their order (a CLOSE can never overtake the last DATA) and each
   // call resolves only once its bytes are in the channel with room to spare — callers use that as the signal
   // to read more from the socket (see tcpAck in electron/system.js).
   let q: Promise<unknown> = Promise.resolve()
   const put = (...frames: Uint8Array<ArrayBuffer>[]) => (q = q.then(async () => {
     for (const f of frames) {
-      if (ch.bufferedAmount > HIGH) await drained()
+      if (ch.bufferedAmount > HIGH) await drained(ch)
       if (ch.readyState === 'open') ch.send(f)
     }
   }).catch(() => {}))

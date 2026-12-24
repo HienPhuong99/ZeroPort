@@ -3,19 +3,29 @@
 const CHUNK = 16 * 1024 // safe message size in every browser
 const HIGH = 8 << 20
 
+/** Resolves when the channel has room again, or is closed: waiting on a dead one would never end. */
+export const drained = (ch: RTCDataChannel) => new Promise<void>((res) => {
+  const done = () => { ch.removeEventListener('bufferedamountlow', done); ch.removeEventListener('close', done); res() }
+  ch.addEventListener('bufferedamountlow', done)
+  ch.addEventListener('close', done)
+})
+
 export interface Sink { write(chunk: ArrayBuffer): Promise<unknown>; close(ok: boolean): Promise<unknown> }
 export type Progress = (dir: 'up' | 'down', name: string, done: number, size: number) => void
 export type Reader = (offset: number, length: number) => Promise<ArrayBuffer | Uint8Array>
 
-export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: number) => Promise<Sink>, progress: Progress) {
+/** `failed`: an incoming file could not be saved (disk full…); the rest of it is ignored. */
+export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: number) => Promise<Sink>, progress: Progress, failed?: (name: string, err: any) => void) {
   ch.binaryType = 'arraybuffer'
   ch.bufferedAmountLowThreshold = HIGH / 2
   let rx: { name: string; size: number; got: number; sink: Sink } | null = null
+  let name = ''
   // ponytail: chunks queue in memory if the disk is slower than the network; add receiver acks if that ever happens.
   let chain: Promise<unknown> = Promise.resolve()
   ch.onmessage = (e) => {
     chain = chain.then(() => onMsg(e.data)).catch(async (err) => {
       console.error('transfer failed', err)
+      failed?.(name, err)
       await rx?.sink.close(false).catch(() => {})
       rx = null
     })
@@ -25,7 +35,9 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
   async function onMsg(data: string | ArrayBuffer) {
     if (typeof data === 'string') {
       if (rx) await rx.sink.close(false) // the sender started over
-      const h = JSON.parse(data), name = String(h.name), size = Number(h.size)
+      rx = null
+      const h = JSON.parse(data), size = Number(h.size)
+      name = String(h.name)
       if (!Number.isSafeInteger(size) || size < 0) throw new Error('bad header')
       rx = { name, size, got: 0, sink: await open(name, size) }
     } else if (rx) {
@@ -43,7 +55,7 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
     (sending = sending.catch(() => {}).then(async () => {
       ch.send(JSON.stringify({ name, size }))
       for (let o = 0; o < size; o += CHUNK) {
-        if (ch.bufferedAmount > HIGH) await new Promise((r) => ch.addEventListener('bufferedamountlow', r, { once: true }))
+        if (ch.bufferedAmount > HIGH) await drained(ch)
         if (ch.readyState !== 'open') throw new Error('channel closed')
         ch.send((await read(o, Math.min(CHUNK, size - o))) as ArrayBuffer)
         progress('up', name, Math.min(size, o + CHUNK), size)
