@@ -96,7 +96,8 @@ export async function hostStats() {
   const out: object[] = []
   for (const s of sessions.values()) {
     const row: Record<string, unknown> = { dev: s.dev.name, authed: s.authed, conn: s.pc.connectionState, track: s.video.track?.readyState ?? 'none' }
-    const report = await s.pc.getStats()
+    const report = await s.pc.getStats().catch(() => null)
+    if (!report) { out.push(row); continue }
     report.forEach((r: any) => {
       if (r.type !== 'outbound-rtp' || r.kind !== 'video') return
       const codec = report.get(r.codecId)
@@ -243,7 +244,7 @@ async function onSignal(env: Envelope) {
   const addIce = (c: RTCIceCandidateInit) => s.pc.addIceCandidate(c).catch(() => {})
   if (env.t === 'answer') {
     if (typeof body.sdp !== 'string' || s.pc.remoteDescription) return
-    await s.pc.setRemoteDescription({ type: 'answer', sdp: body.sdp })
+    try { await s.pc.setRemoteDescription({ type: 'answer', sdp: body.sdp }) } catch { end(s); return }
     if (!sessions.has(body.sid)) return
     for (const c of s.ice.splice(0)) await addIce(c)
   } else if (env.t === 'ice') s.pc.remoteDescription ? await addIce(body.c) : s.ice.push(body.c)
@@ -439,6 +440,7 @@ const handlers: Record<string, (s: Session, m: Ctl) => unknown> = {
     return tune(s)
   },
   clip(s, m) {
+    clipSeq++
     clipLast = String(m.s ?? '').slice(0, CLIP_MAX)
     zp.clipWrite(clipLast)
     for (const o of authed()) if (o !== s) tell(o, { t: 'clip', s: clipLast }) // watchClipboard skips what came from a viewer
@@ -489,19 +491,23 @@ const handlers: Record<string, (s: Session, m: Ctl) => unknown> = {
 
 // ---- clipboard --------------------------------------------------------------------------------
 
-let clipLast = ''
+let clipLast = '', clipGen = 0, clipWatching = false, clipSeq = 0
 let clipTimer: ReturnType<typeof setInterval> | undefined
 async function watchClipboard(on: boolean) {
-  if (!on) { clearInterval(clipTimer); clipTimer = undefined; return }
-  if (clipTimer) return
+  if (!on) { ++clipGen; clipWatching = false; clearInterval(clipTimer); clipTimer = undefined; return }
+  if (clipWatching) return
+  clipWatching = true
+  const gen = ++clipGen, seq = clipSeq
+  const init: string = await zp.clipRead().catch(() => '')
+  if (gen !== clipGen) return
+  if (seq === clipSeq) clipLast = init // whatever is already there stays private until it changes
   // Electron has no clipboard-change event; a 1 s poll is cheap and only runs while someone is connected.
   clipTimer = setInterval(async () => {
-    const t: string = await zp.clipRead()
-    if (!t || t === clipLast || t.length > CLIP_MAX) return
+    const t: string = await zp.clipRead().catch(() => '')
+    if (gen !== clipGen || !t || t === clipLast || t.length > CLIP_MAX) return
     clipLast = t
     tellAll({ t: 'clip', s: t })
   }, 1000)
-  clipLast = await zp.clipRead() // whatever is already there stays private until it changes
 }
 
 // ---- capture ----------------------------------------------------------------------------------
