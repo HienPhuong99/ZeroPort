@@ -14,13 +14,16 @@ import { join } from 'node:path'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const app = process.argv[2] ?? '.', data = await mkdtemp(join(tmpdir(), 'zp-smoke-')), procs = []
 
-// Received files go to the temporary folder, not to the real Downloads.
-const preload = join(data, 'downloads.cjs')
-await writeFile(preload, `require('electron').app.setPath('downloads', ${JSON.stringify(data)})`)
+// Runs in the app's main process. Received files go to the temporary folder, not to the real Downloads. The app quits by
+// itself when this script lets go of it or dies: a killed one leaves its tray icon behind on Windows.
+const preload = join(data, 'preload.cjs')
+await writeFile(preload, `const { app } = require('electron')
+app.setPath('downloads', ${JSON.stringify(data)})
+process.on('disconnect', () => app.quit())`)
 
 async function launch(profile, port) {
   const p = spawn(electron, ['-r', preload, app, `--user-data-dir=${data}`, `--profile=${profile}`, `--remote-debugging-port=${port}`, '--hidden',
-    '--host-resolver-rules=MAP *.supabase.co ~NOTFOUND, MAP stun.* ~NOTFOUND'], { stdio: 'ignore' })
+    '--host-resolver-rules=MAP *.supabase.co ~NOTFOUND, MAP stun.* ~NOTFOUND'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
   procs.push(p)
   let page
   for (let i = 0; i < 100 && !page; i++) {
@@ -86,7 +89,7 @@ async function echo(port, what) {
 }
 const listen = (srv) => new Promise((res) => srv.listen(0, '127.0.0.1', () => res(srv.address().port)))
 
-const guard = setTimeout(() => { console.error('smoke: over 3 minutes'); procs.forEach((p) => p.kill()); process.exit(1) }, 180_000)
+const guard = setTimeout(() => { console.error('smoke: over 3 minutes'); process.exit(1) }, 180_000)
 try {
   const [host, ctl] = await Promise.all([launch('host', 9333), launch('ctl', 9334)])
   await pair(host, ctl)
@@ -144,7 +147,11 @@ try {
   process.exitCode = 1
 } finally {
   clearTimeout(guard)
-  procs.forEach((p) => p.kill())
+  await Promise.all(procs.map(async (p) => {
+    if (p.connected) p.disconnect()
+    for (let i = 0; i < 50 && p.exitCode === null; i++) await sleep(100)
+    if (p.exitCode === null) { console.error('smoke: an app did not quit by itself'); p.kill() }
+  }))
   await sleep(1000) // Windows releases the profile files a moment after the processes end
   await rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {})
   process.exit()
