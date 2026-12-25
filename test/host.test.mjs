@@ -36,7 +36,7 @@ class PC {
   createDataChannel(l) { return (this.ch[l] = channel(l)) }
   addTransceiver() {
     let enc = { encodings: [{}] }
-    const sender = { track: null, replaceTrack: async (t) => { sender.track = t }, getParameters: () => structuredClone(enc), setParameters: async (p) => { enc = p }, now: () => enc.encodings[0] }
+    const sender = { track: null, replaceTrack: async (t) => { sender.track = t }, getParameters: () => ({ ...structuredClone(enc), codecs: sender.codecs }), setParameters: async (p) => { enc = p }, now: () => enc.encodings[0] }
     ;(this.senders ??= []).push(sender)
     return { sender }
   }
@@ -163,20 +163,18 @@ test('switching displays keeps every viewer\'s quality', async () => {
   await x.bye(); await y.bye()
 })
 
-test('one viewer choosing a smooth picture does not touch the track of the others', async () => {
+test('the content hint follows the codec, not the quality: only an AV1 viewer has its own track', async () => {
   const x = await a.dial(), y = await b.dial()
+  y.pc.senders[0].codecs = [{ mimeType: 'video/AV1' }, { mimeType: 'video/H264' }]
   await x.connected(); await y.connected()
-  const track = (v) => v.pc.senders[0].track, shared = track(y), n = copies.length
-  assert.equal(track(x), shared)
-  x.say({ t: 'quality', smooth: true })
-  await until(() => track(x) !== shared, 'own copy')
-  assert.deepEqual([track(x).contentHint, track(y), shared.contentHint], ['motion', shared, 'detail'])
+  const track = (v) => v.pc.senders[0].track, shared = track(x)
+  assert.deepEqual([shared.contentHint, track(y).contentHint, track(y) === copies.at(-1)], ['motion', 'detail', true])
+  x.say({ t: 'quality', kbps: 1200, smooth: true }); y.say({ t: 'quality', kbps: 1200, smooth: true })
+  await until(() => x.enc().maxBitrate === 1_200_000 && y.enc().maxBitrate === 1_200_000, 'quality')
+  assert.deepEqual([track(x), shared.contentHint, track(y).contentHint], [shared, 'motion', 'detail'])
+  const n = copies.length
   y.say({ t: 'display', id: '1' })
-  await until(() => track(y) !== shared && track(x) === copies.at(-1) && copies.length === n + 2, 'copy of the new capture')
-  x.say({ t: 'quality', smooth: false })
-  await until(() => track(x) === track(y), 'shared again')
-  x.say({ t: 'quality', smooth: true })
-  await until(() => copies.length === n + 3, 'copy again')
+  await until(() => copies.length === n + 1 && track(y) === copies.at(-1) && track(x) !== shared, 'copy of the new capture')
   await x.bye(); await y.bye()
   await until(() => copies.every((t) => t.readyState === 'ended'), 'copies stopped') // or the screen capture would go on
 })
