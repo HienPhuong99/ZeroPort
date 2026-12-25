@@ -39,6 +39,8 @@ export function makeTunnel(ch: RTCDataChannel, h: TunnelHandlers) {
   ch.bufferedAmountLowThreshold = HIGH / 2
   const unacked = new Map<number, number>(), taken = new Map<number, number>() // by connection: sent, received
   let acked = false, waiting: (() => void)[] = [] // `acked`: the peer reports what it took, so waiting for it is safe
+  const wake = () => { waiting.splice(0).forEach((go) => go()) }
+  ch.addEventListener?.('close', () => { unacked.clear(); taken.clear(); wake() })
   ch.onmessage = (e) => {
     if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 5) return
     const dv = new DataView(e.data)
@@ -47,17 +49,20 @@ export function makeTunnel(ch: RTCDataChannel, h: TunnelHandlers) {
     else if (type === T_DATA) {
       const n = e.data.byteLength - 5
       const ack = () => {
+        if (ch.readyState !== 'open') return
         const sum = (taken.get(id) ?? 0) + n
         taken.set(id, sum < ACK_EVERY ? sum : 0)
         if (sum >= ACK_EVERY) void put(frame(T_ACK, id, u32(sum)))
       }
       Promise.resolve(h.onData(id, new Uint8Array(e.data, 5))).then(ack, ack)
-    } else if (type === T_CLOSE) h.onClose(id)
-    else if (type === T_ACK && e.data.byteLength >= 9) {
+    } else if (type === T_CLOSE) {
+      taken.delete(id)
+      h.onClose(id)
+    } else if (type === T_ACK && e.data.byteLength >= 9) {
       acked = true
       const left = (unacked.get(id) ?? 0) - dv.getUint32(5)
       left > 0 ? unacked.set(id, left) : unacked.delete(id)
-      waiting.splice(0).forEach((go) => go())
+      wake()
     }
   }
   // One queue for all connections: frames keep their order (a CLOSE can never overtake the last DATA) and each
@@ -78,12 +83,17 @@ export function makeTunnel(ch: RTCDataChannel, h: TunnelHandlers) {
       return put(frame(T_OPEN, id, p))
     },
     async data(id: number, bytes: Uint8Array) {
+      if (ch.readyState !== 'open') return
       const frames = []
       for (let o = 0; o < bytes.byteLength; o += CHUNK) frames.push(frame(T_DATA, id, bytes.subarray(o, o + CHUNK)))
       unacked.set(id, (unacked.get(id) ?? 0) + bytes.byteLength)
       await put(...frames)
-      while (acked && (unacked.get(id) ?? 0) > WINDOW) await new Promise<void>((go) => waiting.push(go))
+      while (acked && ch.readyState === 'open' && (unacked.get(id) ?? 0) > WINDOW) await new Promise<void>((go) => waiting.push(go))
     },
-    close: (id: number) => put(frame(T_CLOSE, id)),
+    close(id: number) {
+      unacked.delete(id)
+      wake()
+      return put(frame(T_CLOSE, id))
+    },
   }
 }
