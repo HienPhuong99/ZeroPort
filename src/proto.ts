@@ -36,9 +36,16 @@ export function parsePairing(text: string): Pairing | null {
   return m ? { hostId: m[1], devId: m[2], secret: m[3], ...(m[4] ? { lan: cleanAddrs(m[4].split(',')) } : {}) } : null
 }
 
+const validAddr = (a: string) => {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(a)
+  if (!m) return false
+  const p = +m[5]
+  return p >= 1 && p <= 65535 && [+m[1], +m[2], +m[3], +m[4]].every((o) => o <= 255)
+}
+
 /** "ip:port" list as carried in pairing codes and host state; anything else is dropped. */
 export const cleanAddrs = (v: unknown): string[] =>
-  (Array.isArray(v) ? v : []).map(String).filter((a) => /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(a)).slice(0, 8)
+  (Array.isArray(v) ? v : []).map(String).filter(validAddr).slice(0, 8)
 
 export async function deriveKeys(secret: string, hostId: string): Promise<Keys> {
   const base = await crypto.subtle.importKey('raw', unb64(secret), 'HKDF', false, ['deriveKey'])

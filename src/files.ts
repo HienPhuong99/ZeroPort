@@ -48,14 +48,18 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
       await rx.sink.write(data)
       rx.got += data.byteLength
     } else return
-    progress('down', rx.name, rx.got, rx.size)
-    if (rx.got >= rx.size) { const done = rx; rx = null; await done.sink.close(done.got === done.size) }
+    if (rx.got >= rx.size) {
+      const done = rx; rx = null
+      await done.sink.close(done.got === done.size)
+      progress('down', done.name, done.got, done.size)
+    } else progress('down', rx.name, rx.got, rx.size)
   }
 
   let sending: Promise<unknown> = Promise.resolve()
   /** Queues one file; resolves when its last byte has been handed to the channel. */
   const send = (name: string, size: number, read: Reader) =>
     (sending = sending.catch(() => {}).then(async () => {
+      if (ch.readyState !== 'open') throw new Error('channel closed')
       ch.send(JSON.stringify({ name, size }))
       try {
         for (let o = 0; o < size; o += CHUNK) {
