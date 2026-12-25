@@ -267,3 +267,24 @@ test('a hello from a wrong clock starts nothing but is told the host time, at mo
   assert.equal(toCtl.length, 1)
   assert.equal(pcs.length, 0)
 })
+
+test('a viewer is told whether this computer has sound to send', async () => {
+  const media = navigator.mediaDevices, good = media.getDisplayMedia
+  const told = async () => {
+    const s = await authSession(), said = () => s.ctl.sent.map((x) => JSON.parse(x)).find((m) => typeof m.audio === 'boolean')?.audio
+    await until(() => said() !== undefined, 'told about sound')
+    await sendToHost(s.sid, 'bye', {})
+    await until(() => s.pc.closed, 'closed')
+    return said()
+  }
+  pcs = []
+  assert.equal(await told(), true)
+  try {
+    media.getDisplayMedia = async (o) => { // no speakers: Electron fails the whole request
+      if (o.audio) throw new Error('Could not start audio source')
+      return { ...grabbed(), getAudioTracks: () => [] }
+    }
+    pcs = []
+    assert.equal(await told(), false)
+  } finally { media.getDisplayMedia = good }
+})
