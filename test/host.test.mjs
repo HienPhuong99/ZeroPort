@@ -219,6 +219,18 @@ test('ICE settings WebRTC would refuse are rejected, not saved', async () => {
   assert.equal(h.hostCfg().iceServers, undefined)
 })
 
+test('a second window of a device leaves the 2FA prompt of the first one open', async () => {
+  h.hostCfg().totp = { secret: 'JBSWY3DPEHPK3PXP', last: 0 }
+  const open = (s) => s.pc.connectionState !== 'closed'
+  const idle = await a.dial() // never answers the challenge: still replaced by the next call
+  const w = []
+  for (let i = 0; i < 5; i++) { w.push(await a.dial()); await w[i].auth() }
+  assert.equal(open(idle), false)
+  assert.deepEqual(w.map(open), [false, true, true, true, true], 'the newest 3 prompts, plus the one just opened')
+  for (const s of w.filter(open)) await s.bye()
+  delete h.hostCfg().totp
+})
+
 test('turning on TOTP does not wave through a device that never entered a code', async () => {
   const x = await a.dial(); await x.connected()
   h.hostCfg().totp = { secret: 'JBSWY3DPEHPK3PXP', last: 0 } // what totpEnable stores
