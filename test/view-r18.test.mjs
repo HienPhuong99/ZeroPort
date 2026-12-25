@@ -142,7 +142,7 @@ globalThis.__zpViewR18Mocks = {
   }),
   makeTransfer: () => ({ send: async () => {} }),
   openSink: async () => ({ write: async () => {}, close: async () => {} }),
-  download: async () => {},
+  download: async (...a) => globalThis.onDownload?.(...a),
   makeTunnel: () => ({ open() {}, data: async () => {}, close() {} }),
   listHosts: async () => [],
   saveHost: async () => {},
@@ -310,4 +310,45 @@ test('the Android app reads the clipboard through its own bridge, the browser on
     delete window.zpAndroid
     delete globalThis.navigator.clipboard
   }
+})
+
+test('a recording is named after what is in it: Matroska for H.264', async () => {
+  reset()
+  const before = globalThis.MediaRecorder, names = []
+  let r
+  globalThis.onDownload = (_blob, name) => { names.push(name.split('.').pop()) }
+  globalThis.MediaRecorder = class { constructor() { r = this } start() {} stop() {} }
+  try {
+    openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+    els.video.srcObject = {}
+    for (const type of ['video/x-matroska;codecs=avc1,opus', 'video/webm;codecs=vp8', 'video/mp4']) {
+      menuDo('rec')
+      r.mimeType = type; r.onstop()
+    }
+    await flush()
+    assert.deepEqual(names, ['mkv', 'webm', 'mp4'])
+    barDo('close')
+  } finally { globalThis.MediaRecorder = before; delete globalThis.onDownload }
+})
+
+test('a soft keyboard hidden by the Back button leaves the field, turning the phone does not', async () => {
+  reset()
+  let resize, blurs = 0
+  const vv = globalThis.visualViewport = { width: 412, height: 818, addEventListener: (_t, fn) => { resize = fn } }
+  const to = async (...sizes) => { for (const [w, h] of sizes) { vv.width = w; vv.height = h; resize() } await flush(320) }
+  try {
+    openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+    const kb = els['#kb']
+    kb.blur = () => { blurs++; document.activeElement = null }
+    document.activeElement = kb
+    await to([412, 523]); await to([412, 560]) // keyboard up, then its suggestions row gone
+    await to([818, 165]); await to([412, 165], [412, 818], [412, 523]) // turned and back, in steps
+    await to([818, 165]); await to([412, 165]); await to([412, 523]) // slow steps, as on the emulator
+    assert.equal(blurs, 0)
+    await to([412, 818])
+    assert.equal(blurs, 1)
+    await to([412, 523]); await to([412, 818]) // another field had the keyboard
+    assert.equal(blurs, 1)
+    barDo('close')
+  } finally { document.activeElement = null; delete globalThis.visualViewport }
 })

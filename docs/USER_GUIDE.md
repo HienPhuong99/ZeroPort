@@ -100,7 +100,7 @@ Trên thẻ máy ở **Máy của tôi**:
 - **Lấy tệp từ máy chủ:** mở hộp thoại chọn tệp trên màn hình host để bạn bấm chọn và tải về thiết bị điều khiển.
 - **Gửi clipboard → máy chủ / Lấy clipboard ← máy chủ:** trên máy tính/Android Chrome, clipboard tự đồng bộ khi chuyển cửa sổ hoặc nhấn `Ctrl+V`; trên iOS Safari và ứng dụng Android cần bấm tay 2 nút này vì hệ thống chặn đọc/ghi clipboard nền.
 - **Chụp ảnh màn hình:** lưu ảnh PNG ngay về máy điều khiển.
-- **Ghi hình phiên / Dừng ghi:** ghi video phiên điều khiển và tải file `.webm`/`.mp4` khi dừng.
+- **Ghi hình phiên / Dừng ghi:** ghi video phiên điều khiển và tải file `.mkv`/`.webm`/`.mp4` (tuỳ trình duyệt) khi dừng.
 - **Chế độ riêng tư:** phủ đen toàn bộ màn hình máy host (người ngồi cạnh máy host chỉ thấy màn hình đen, còn bạn vẫn nhìn và điều khiển bình thường).
   - *Lưu ý:* trên Windows, việc **chặn chuột/phím tại chỗ** (`BlockInput`) chỉ có hiệu lực nếu app ZeroPort trên host được chạy bằng quyền Administrator; tổ hợp `Ctrl+Alt+Del` luôn thoát chế độ chặn theo quy định bảo mật của Windows. Khi người điều khiển ngắt kết nối, màn hình đen tự tắt ngay.
 - **Khoá / nguồn…:** gửi lệnh `Khoá máy`, `Đăng xuất`, `Khởi động lại`, `Tắt máy` (có hộp thoại xác nhận cho các lệnh nguồn).
