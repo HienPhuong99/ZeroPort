@@ -51,7 +51,10 @@ const POWER: [string, string, string][] = [
 /** Local time for file names. */
 const stamp = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace(/[:T]/g, '-')
 
+let activeClose: (() => void) | null = null
+
 export function openSession(host: HostEntry, onClose: () => void, qName = host.prefer444 ? QAV1 : '') {
+  activeClose?.()
   root.hidden = false
   root.innerHTML = `
     <div id="stage"><video autoplay playsinline muted disablepictureinpicture></video><canvas id="anno" hidden></canvas></div>
@@ -111,6 +114,8 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
 
   let noteTimer = 0
   let closed = false
+  const closeNow = () => close(false)
+  activeClose = closeNow
   function say(text: string, ms = 4000) {
     if (closed) return
     note.textContent = text
@@ -900,6 +905,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   function close(notify = true) {
     if (closed) return
     closed = true
+    if (activeClose === closeNow) activeClose = null
     clearTimeout(noteTimer)
     clearTimeout(termTimer); termTimer = 0
     releaseAll()
