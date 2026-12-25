@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import * as realFs from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import realFsSync, { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import os from 'node:os'
 import { build } from 'vite'
@@ -16,6 +16,7 @@ let decryptImpl = async () => { throw new Error('Error while decrypting the ciph
 globalThis.__zpCfgRecMock = {
   fsPromises: realFs,
   fs: { existsSync: (p) => existsSync(p) },
+  fsDefault: realFsSync,
   electron: {
     app: {
       commandLine: { appendSwitch() {} },
@@ -73,7 +74,7 @@ globalThis.__zpCfgRecMock = {
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === 'node:fs') {
-      return { url: 'data:text/javascript,export const existsSync = (p) => globalThis.__zpCfgRecMock.fs.existsSync(p)', shortCircuit: true }
+      return { url: 'data:text/javascript,export const existsSync = (p) => globalThis.__zpCfgRecMock.fs.existsSync(p); export default globalThis.__zpCfgRecMock.fsDefault', shortCircuit: true }
     }
     if (specifier === 'node:fs/promises') {
       return { url: 'data:text/javascript,const f=globalThis.__zpCfgRecMock.fsPromises;export const {readFile,mkdir,open,unlink,rename,writeFile}=f', shortCircuit: true }
@@ -143,6 +144,70 @@ test('cfg:reset deletes host.bin and succeeds when host.bin is missing', async (
     await handlers.get('cfg:reset')({ sender })
     assert.equal(existsSync(hostBin), false, 'host.bin should be deleted')
     await handlers.get('cfg:reset')({ sender }) // idempotent when already absent
+  } finally {
+    await realFs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('cfg:set writes zp1 direct DPAPI host.bin and cfg:get reads it back without Local State', async (t) => {
+  if (process.platform !== 'win32') return t.skip('win32-only DPAPI test')
+  const dir = await realFs.mkdtemp(join(os.tmpdir(), 'zp-cfg-dpapi-'))
+  try {
+    currentDir = dir
+    decryptImpl = async () => { throw new Error('safeStorage must not be called for zp1') }
+    const { handlers, sender } = await loadMain('zp1-roundtrip')
+    const sample = { hostId: 'h-dpapi', name: 'Máy nhà', devices: [{ id: 'd1', name: 'Phone' }] }
+    await handlers.get('cfg:set')({ sender }, sample)
+
+    const raw = await realFs.readFile(join(dir, 'host.bin'))
+    assert.equal(raw.subarray(0, 3).toString('ascii'), 'zp1')
+    assert.equal(existsSync(join(dir, 'Local State')), false)
+    assert.deepEqual(await handlers.get('cfg:get')({ sender }), sample)
+  } finally {
+    await realFs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('cfg:get migrates readable legacy v10 host.bin to zp1 on win32', async (t) => {
+  if (process.platform !== 'win32') return t.skip('win32-only DPAPI migration test')
+  const dir = await realFs.mkdtemp(join(os.tmpdir(), 'zp-cfg-migrate-'))
+  try {
+    currentDir = dir
+    const hostBin = join(dir, 'host.bin')
+    const sample = { hostId: 'h-legacy', name: 'Old Host', devices: [] }
+    await realFs.writeFile(join(dir, 'Local State'), '{}')
+    await realFs.writeFile(hostBin, Buffer.concat([Buffer.from('v10'), Buffer.from(JSON.stringify(sample))]))
+    decryptImpl = async (b) => ({ result: b.subarray(3).toString('utf8') })
+
+    const { handlers, sender } = await loadMain('v10-migrate')
+    assert.deepEqual(await handlers.get('cfg:get')({ sender }), sample)
+
+    const migrated = await realFs.readFile(hostBin)
+    assert.equal(migrated.subarray(0, 3).toString('ascii'), 'zp1')
+
+    decryptImpl = async () => { throw new Error('safeStorage must not be called after migration') }
+    assert.deepEqual(await handlers.get('cfg:get')({ sender }), sample)
+  } finally {
+    await realFs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('cfg:get resets orphaned v10 host.bin when Local State was created after host.bin', async (t) => {
+  if (process.platform !== 'win32') return t.skip('win32-only recovery rule')
+  const dir = await realFs.mkdtemp(join(os.tmpdir(), 'zp-cfg-newer-ls-'))
+  try {
+    currentDir = dir
+    const hostBin = join(dir, 'host.bin')
+    await realFs.writeFile(hostBin, Buffer.concat([Buffer.from('v10'), Buffer.alloc(32, 0xef)]))
+    const past = new Date(Date.now() - 60_000)
+    await realFs.utimes(hostBin, past, past)
+    await realFs.writeFile(join(dir, 'Local State'), '{}')
+    decryptImpl = async () => { throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.') }
+
+    const { handlers, sender } = await loadMain('newer-ls')
+    const val = await handlers.get('cfg:get')({ sender })
+    assert.equal(val, null)
+    assert.equal(existsSync(hostBin), false, 'orphaned host.bin older than Local State should be unlinked')
   } finally {
     await realFs.rm(dir, { recursive: true, force: true })
   }

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
 import { inject } from './input.js'
 import { writeAtomic } from './atomic.js'
+import * as dpapi from './dpapi.js'
 import * as sys from './system.js'
 import * as upd from './update.js'
 import * as lan from './lan.js'
@@ -20,7 +21,8 @@ const noTray = process.argv.includes('--no-tray')
 // A second profile lets two instances run side by side on one machine (testing host + controller).
 const profile = process.argv.find((a) => a.startsWith('--profile='))?.slice(10)
 if (profile) app.setPath('userData', join(app.getPath('userData'), `profile-${profile}`))
-const hadLocalState = existsSync(join(app.getPath('userData'), 'Local State'))
+const localStateFile = () => join(app.getPath('userData'), 'Local State')
+const hadLocalState = existsSync(localStateFile())
 
 let win, tray, quitting = false, selected = '', rect = null, awake = -1, suspendBlocker = -1
 const sendToWin = (ch, ...args) => {
@@ -172,11 +174,23 @@ ipcMain.handle('display:select', (e, id) => {
   void sys.annotate({ close: true }) // the overlay sits on the old display; the next stroke reopens it on the new one
 })
 
-// Host identity and pairing secrets, encrypted at rest with the OS keystore (DPAPI / Keychain).
+// Host identity and pairing secrets, encrypted at rest with the OS keystore (direct DPAPI on Windows, Keychain via safeStorage on macOS).
 const cfgFile = () => join(app.getPath('userData'), 'host.bin')
-// The sync safeStorage API is deprecated (removed in Electron 46); the async one resolves to { result }.
-const enc = async (s) => (safeStorage.encryptStringAsync ? safeStorage.encryptStringAsync(s) : safeStorage.encryptString(s))
-const dec = async (b) => (safeStorage.decryptStringAsync ? (await safeStorage.decryptStringAsync(b)).result : safeStorage.decryptString(b))
+const ZP1 = Buffer.from('zp1')
+const isZp1 = (b) => b.length > 3 && b[0] === 0x7a && b[1] === 0x70 && b[2] === 0x31
+const isV10 = (b) => b.length >= 3 && b[0] === 0x76 && b[1] === 0x31 && b[2] === 0x30
+async function fileStat(p) {
+  const fh = await open(p, 'r')
+  try { return await fh.stat() } finally { await fh.close().catch(() => {}) }
+}
+// On Windows, Chromium flushes `Local State` lazily (~10s), so safeStorage `v10` writes can be orphaned if the app dies early.
+// New Windows writes use direct DPAPI (`zp1`); legacy readable `v10` files are migrated in place on load.
+const enc = async (s) => (process.platform === 'win32'
+  ? Buffer.concat([ZP1, dpapi.protect(s)])
+  : (safeStorage.encryptStringAsync ? safeStorage.encryptStringAsync(s) : safeStorage.encryptString(s)))
+const dec = async (b) => (process.platform === 'win32' && isZp1(b)
+  ? dpapi.unprotect(b.subarray(3))
+  : (safeStorage.decryptStringAsync ? (await safeStorage.decryptStringAsync(b)).result : safeStorage.decryptString(b)))
 
 ipcMain.handle('cfg:get', async (e) => {
   if (!mine(e)) return null
@@ -189,15 +203,27 @@ ipcMain.handle('cfg:get', async (e) => {
     }
   }
   // A file that exists but cannot be read must fail loudly: returning null would mint a new identity and drop every pairing.
-  // Exception on Windows: Chromium flushes `Local State` lazily while `host.bin` is written immediately; if the first run
-  // died before `Local State` reached disk, a `v10`-prefixed file is permanently orphaned with a key that never existed.
+  // Exception on Windows: legacy safeStorage `v10` files can be permanently orphaned if `Local State` was never flushed
+  // before exit (missing at boot, or recreated only after `host.bin` was written on a subsequent launch).
   try {
-    return JSON.parse(await dec(buf))
+    const raw = await dec(buf)
+    const parsed = JSON.parse(raw)
+    if (process.platform === 'win32' && !isZp1(buf)) {
+      await writeAtomic(cfgFile(), () => enc(raw)).catch(() => {})
+    }
+    return parsed
   } catch (err) {
-    if (process.platform === 'win32' && !hadLocalState && buf.length >= 3 && buf[0] === 0x76 && buf[1] === 0x31 && buf[2] === 0x30) {
-      console.warn('host.bin orphaned without Local State; resetting')
-      await unlink(cfgFile()).catch(() => {})
-      return null
+    if (process.platform === 'win32' && isV10(buf)) {
+      let orphaned = !hadLocalState
+      if (!orphaned) {
+        const [hs, ls] = await Promise.all([fileStat(cfgFile()), fileStat(localStateFile())]).catch(() => [null, null])
+        if (hs && ls && ls.birthtimeMs - hs.mtimeMs > 1000) orphaned = true
+      }
+      if (orphaned) {
+        console.warn('host.bin orphaned without matching Local State; resetting')
+        await unlink(cfgFile()).catch(() => {})
+        return null
+      }
     }
     throw err
   }
