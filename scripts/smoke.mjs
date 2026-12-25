@@ -1,0 +1,104 @@
+// Two real app instances on this machine, LAN only: pair, get a picture, survive a host page reload, pair again.
+// Unlike e2e.mjs it needs no Internet and never touches the mouse or keyboard, so CI runs it on every pull request.
+// Run: npm run smoke      (node scripts/smoke.mjs <dir> checks another built checkout)
+import { spawn } from 'node:child_process'
+import assert from 'node:assert/strict'
+import electron from 'electron'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const app = process.argv[2] ?? '.', data = await mkdtemp(join(tmpdir(), 'zp-smoke-')), procs = []
+
+async function launch(profile, port) {
+  const p = spawn(electron, [app, `--user-data-dir=${data}`, `--profile=${profile}`, `--remote-debugging-port=${port}`, '--hidden',
+    '--host-resolver-rules=MAP *.supabase.co ~NOTFOUND, MAP stun.* ~NOTFOUND'], { stdio: 'ignore' })
+  procs.push(p)
+  let page
+  for (let i = 0; i < 100 && !page; i++) {
+    page = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((t) => t.type === 'page')).catch(() => {})
+    if (!page) await sleep(300)
+  }
+  assert.ok(page, `${profile}: no page`)
+  const ws = new WebSocket(page.webSocketDebuggerUrl), pending = new Map()
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej })
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); pending.get(m.id)?.(m); pending.delete(m.id) }
+  let id = 0
+  const cmd = (method, params = {}) => new Promise((res) => { pending.set(++id, res); ws.send(JSON.stringify({ id, method, params })) })
+  const run = async (expression) => {
+    const { result, error } = await cmd('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true })
+    if (error || result.exceptionDetails) throw new Error(error?.message ?? result.exceptionDetails.exception?.description)
+    return result.result.value
+  }
+  run.reload = () => cmd('Page.reload')
+  run.until = async (expression, what, ms = 30_000) => { // a page that is just reloading may throw: try again
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) { const v = await run(expression).catch(() => null); if (v) return v }
+    throw new Error(`timed out waiting for ${what}`)
+  }
+  return run
+}
+
+const PICTURE = `document.querySelector('#veil')?.hidden === true && document.querySelector('#session video')?.videoWidth > 0`
+const click = (sel) => `document.querySelector(${JSON.stringify(sel)}).click()`
+const fill = (sel, v) => `document.querySelector(${JSON.stringify(sel)}).value = ${JSON.stringify(v)}`
+const step = (s) => console.log(`${(process.uptime()).toFixed(1).padStart(6)}s  ${s}`)
+
+/** The host makes a pairing code, the controller adds it. */
+async function pair(host, ctl) {
+  await host.until(`!!document.querySelector('[data-act=pair]')`, 'host panel')
+  await host(click('[data-act=pair]'))
+  await host.until(`!!document.querySelector('#dlg input')`, 'device name dialog')
+  await host(`${fill('#dlg input', 'smoke')}; ${click('#dlg button.primary')}`)
+  const code = await host.until(`document.querySelector('#dlg code')?.textContent`, 'pairing code')
+  await host(click('#done'))
+  await ctl.until(`!!document.querySelector('#add')`, 'controller home')
+  await ctl(`${fill('#add input', code)}; document.querySelector('#add').requestSubmit()`)
+}
+
+async function terminal(ctl, word) {
+  await ctl(`${fill('#term-in input', process.platform === 'win32' ? `echo ${word}-%OS%` : `echo ${word}-$((40+2))`)}; document.querySelector('#term-in').requestSubmit()`)
+  await ctl.until(`document.querySelector('#term-out').textContent.includes('${word}-${process.platform === 'win32' ? 'Windows_NT' : '42'}')`, `terminal: ${word}`, 10_000)
+}
+
+const guard = setTimeout(() => { console.error('smoke: over 3 minutes'); procs.forEach((p) => p.kill()); process.exit(1) }, 180_000)
+try {
+  const [host, ctl] = await Promise.all([launch('host', 9333), launch('ctl', 9334)])
+  await pair(host, ctl)
+  await ctl.until(`!!document.querySelector('[data-host] .dot.on')`, 'host online over LAN')
+  await ctl(click('[data-act=connect]'))
+  await ctl.until(PICTURE, 'picture')
+  step('paired, picture over LAN')
+
+  await ctl(`${click('[data-a=more]')}; ${click('[data-m=term]')}`)
+  await terminal(ctl, 'first')
+  await ctl(`window.before = document.querySelector('#session video').srcObject`) // the veil may show for a few ms only
+  await host.reload()
+  await ctl.until(`document.querySelector('#session video').srcObject !== window.before`, 'new stream after the host page reloaded', 40_000)
+  await ctl.until(PICTURE, 'picture after the host page reloaded')
+  await terminal(ctl, 'second')
+  step('host page reloaded: picture and terminal are back')
+
+  await ctl(`${click('#tclose')}; ${click('[data-a=close]')}`)
+  await ctl(click('[data-act=rename]'))
+  await ctl.until(`!!document.querySelector('#dlg input')`, 'rename dialog')
+  await ctl(`${fill('#dlg input', 'Named PC')}; ${click('#dlg button.primary')}`)
+  await host(`window.confirm = () => true; ${click('[data-act=revoke]')}`)
+  await host.until(`!document.querySelector('[data-act=revoke]')`, 'device revoked')
+  await pair(host, ctl)
+  await ctl.until(`document.querySelector('#add input').value === ''`, 'pairing saved')
+  assert.equal(await ctl(`document.querySelector('[data-host] .name').textContent`), 'Named PC')
+  await ctl(click('[data-act=connect]'))
+  await ctl.until(PICTURE, 'picture after pairing again')
+  step('revoked and paired again: picture, name kept')
+  console.log('smoke: ok')
+} catch (e) {
+  console.error('smoke: FAILED —', e.message)
+  process.exitCode = 1
+} finally {
+  clearTimeout(guard)
+  procs.forEach((p) => p.kill())
+  await sleep(1000) // Windows releases the profile files a moment after the processes end
+  await rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {})
+  process.exit()
+}

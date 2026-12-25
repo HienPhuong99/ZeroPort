@@ -18,3 +18,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+      # Two real app instances over LAN: no Internet signaling, no mouse or keyboard (see scripts/smoke.mjs).
+      - run: node node_modules/electron/install.js
+      - run: node scripts/smoke.mjs
+        timeout-minutes: 4

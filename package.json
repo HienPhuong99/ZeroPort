@@ -15,6 +15,7 @@
     "check": "tsc --noEmit",
     "test": "node --test",
     "e2e": "vite build && node scripts/e2e.mjs",
+    "smoke": "vite build && node scripts/smoke.mjs",
     "dist": "vite build && electron-builder --publish never"
   },
   "dependencies": {
