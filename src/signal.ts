@@ -19,14 +19,21 @@ export interface Link {
 }
 
 const links = new Map<string, Link>()
+const closers = new Map<string, () => void>()
 const zp = (globalThis as any).zp
 /** An https page (the GitHub Pages controller) may not call http:// — except inside the Android app, which allows it. */
 const lanAllowed = location.protocol !== 'https:' || !!(globalThis as any).Capacitor?.isNativePlatform?.()
 
+/** Closes a controller's signaling channel and LAN streams (e.g. when the paired host is removed). */
+export function unlink(hostId: string) { closers.get(hostId)?.() }
+
 /** `announce` is set only by the host itself: it publishes presence so controllers see it online. */
 export function link(hostId: string, announce?: { name: string }): Link {
   let l = links.get(hostId)
-  if (l) return l
+  if (l) {
+    if (announce) closers.delete(hostId)
+    return l
+  }
   const msgFns = new Set<(e: Envelope) => void>(), presFns = new Set<(o: boolean) => void>()
   const ch = supa.channel(`zp-${hostId}`, { config: { broadcast: { self: false }, presence: { key: 'host' } } })
   let supaOn = false, lanKey = ''
@@ -76,6 +83,15 @@ export function link(hostId: string, announce?: { name: string }): Link {
   ch.on('presence', { event: 'sync' }, () => { supaOn = !!ch.presenceState().host?.length; presence() })
   ch.subscribe((status) => { if (status === 'SUBSCRIBED' && announce) void ch.track(announce) })
   if (announce) zp?.onLan(deliver)
+  else closers.set(hostId, () => {
+    lanKey = ''
+    sources.splice(0).forEach((s) => s.close())
+    msgFns.clear()
+    presFns.clear()
+    links.delete(hostId)
+    closers.delete(hostId)
+    void supa.removeChannel?.(ch)
+  })
   links.set(hostId, l)
   return l
 }

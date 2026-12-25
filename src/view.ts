@@ -279,17 +279,23 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     }
     const p = norm(e); moveTo(p.x, p.y)
   }, sig)
+  const heldBtns = new Set<0 | 1 | 2>()
+  const releaseBtns = () => { for (const b of [...heldBtns]) { heldBtns.delete(b); remote.send({ t: 'mb', b, d: 0 }) } }
   stage.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'touch') return touchDown(e)
     if (!game) stage.setPointerCapture(e.pointerId) // throws while the pointer is locked, which would swallow the click
     if (!game) { const p = norm(e); remote.send({ t: 'mm', x: p.x, y: p.y }) } // reliable channel, so the click cannot outrun the move
-    if (e.button <= 2) remote.send({ t: 'mb', b: e.button as 0 | 1 | 2, d: 1 })
+    if (e.button >= 0 && e.button <= 2) { const b = e.button as 0 | 1 | 2; heldBtns.add(b); remote.send({ t: 'mb', b, d: 1 }) }
   }, sig)
   stage.addEventListener('pointerup', (e) => {
     if (e.pointerType === 'touch') return touchUp(e)
-    if (e.button <= 2) remote.send({ t: 'mb', b: e.button as 0 | 1 | 2, d: 0 })
+    if (e.button >= 0 && e.button <= 2) { const b = e.button as 0 | 1 | 2; heldBtns.delete(b); remote.send({ t: 'mb', b, d: 0 }) }
   }, sig)
-  stage.addEventListener('pointercancel', (e) => { if (e.pointerType === 'touch') touchUp(e, true) }, sig)
+  stage.addEventListener('pointercancel', (e) => {
+    if (e.pointerType === 'touch') return touchUp(e, true)
+    if (e.button >= 0 && e.button <= 2 && heldBtns.delete(e.button as 0 | 1 | 2)) remote.send({ t: 'mb', b: e.button as 0 | 1 | 2, d: 0 })
+    else releaseBtns()
+  }, sig)
   stage.addEventListener('contextmenu', (e) => e.preventDefault(), sig)
   stage.addEventListener('wheel', (e) => {
     e.preventDefault()
@@ -337,7 +343,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
         if (Math.abs(now.dist - two.dist) > 24) two.mode = 'pinch'
         else if (Math.hypot(now.cx - two.cx, now.cy - two.cy) > 10) two.mode = 'scroll'
       }
-      if (two.mode === 'pinch') {
+      if (two.mode === 'pinch' && two.dist > 0) {
         const z = Math.min(6, Math.max(1, zoom * (now.dist / two.dist)))
         // keep the point under the fingers fixed while scaling
         panX = now.cx - ((two.cx - panX) / zoom) * z; panY = now.cy - ((two.cy - panY) / zoom) * z
@@ -396,7 +402,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }
   addEventListener('keydown', (e) => onKey(e, 1), sig)
   addEventListener('keyup', (e) => onKey(e, 0), sig)
-  addEventListener('blur', () => void (gate = gate.then(releaseAll)), sig)
+  addEventListener('blur', () => void (gate = gate.then(() => { releaseAll(); releaseBtns() })), sig)
 
   // Soft keyboards do not send usable key events, so diff a hidden field's value (the noVNC trick):
   // works with autocorrect, swipe typing and Vietnamese Telex, which rewrite earlier characters.
@@ -678,7 +684,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
         e.preventDefault()
         const f = (e.target as HTMLFormElement).elements as any
         const lp = parseInt(f.lp.value, 10), rp = parseInt(f.rp.value, 10)
-        try { await zp.tcpListen(tcpSid, lp, rp); tunnels.set(lp, rp); paint() }
+        try { await zp.tcpListen(tcpSid, lp, rp); if (closed) { zp.tcpUnlisten(tcpSid, lp); return } tunnels.set(lp, rp); paint() }
         catch (err: any) { say(`Lỗi mở cổng: ${err?.message ?? err}`) }
       })
     }
@@ -822,7 +828,9 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     closed = true
     clearTimeout(noteTimer)
     clearTimeout(longPress)
+    clearTimeout(termTimer); termTimer = 0
     releaseAll()
+    releaseBtns()
     if (rec && rec.state !== 'inactive') rec.stop()
     rec = null
     if (!anno.hidden) remote.send({ t: 'anno', close: true })

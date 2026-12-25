@@ -1,0 +1,242 @@
+// Round 10 tests for src/view.ts: mouse button release on blur/pointercancel, pinch dist=0 NaN guard, termTimer & tcpListen cleanup.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { build } from 'vite'
+
+const flush = (ms = 20) => new Promise((r) => setTimeout(r, ms))
+
+function makeEl(tag = 'div') {
+  const listeners = new Map()
+  return {
+    tagName: tag.toUpperCase(),
+    hidden: false,
+    open: false,
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    dataset: {},
+    style: {},
+    clientWidth: 1000,
+    clientHeight: 500,
+    videoWidth: 0,
+    videoHeight: 0,
+    srcObject: null,
+    muted: true,
+    classList: { toggle() {}, add() {}, remove() {} },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, [])
+      listeners.get(type).push(fn)
+    },
+    removeEventListener(type, fn) {
+      const list = listeners.get(type)
+      if (!list) return
+      const i = list.indexOf(fn)
+      if (i >= 0) list.splice(i, 1)
+    },
+    dispatch(type, evt = {}) {
+      for (const fn of [...(listeners.get(type) ?? [])]) fn({ preventDefault() {}, stopPropagation() {}, ...evt })
+    },
+    setPointerCapture() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 500 }),
+    querySelector(sel) {
+      if (!this._children) this._children = new Map()
+      if (!this._children.has(sel)) {
+        const el = makeEl(sel === 'input' ? 'input' : sel === 'form' ? 'form' : 'div')
+        if (sel === '#tcpf') el.elements = { lp: { value: '2222' }, rp: { value: '22' } }
+        this._children.set(sel, el)
+      }
+      return this._children.get(sel)
+    },
+    querySelectorAll: () => [],
+    contains: () => false,
+    getContext: () => ({ clearRect() {}, drawImage() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} }),
+    show() { this.open = true },
+    showModal() { this.open = true },
+    close() { this.open = false },
+    focus() {},
+    blur() {},
+    setSelectionRange() {},
+    click() {},
+    animate() {},
+  }
+}
+
+let els = {}
+let winListeners = new Map()
+let lastSent = []
+let lastConnectOn = null
+let resolveTcpListen = null
+let unlistenCalls = []
+
+const sessionRoot = makeEl('div')
+sessionRoot.querySelector = (sel) => {
+  if (!els[sel]) {
+    els[sel] = makeEl(sel === 'video' ? 'video' : sel === 'canvas' ? 'canvas' : 'div')
+    if (sel === '#menu' || sel === '#note' || sel === '#stats') els[sel].hidden = true
+  }
+  return els[sel]
+}
+
+const zp = {
+  onTcpCtl: () => () => {},
+  tcpAck() {},
+  tcpCloseAll() {},
+  tcpCtlSend: async () => {},
+  tcpCtlDrop() {},
+  tcpListen: () => new Promise((res) => { resolveTcpListen = res }),
+  tcpUnlisten: (sid, lp) => { unlistenCalls.push([sid, lp]) },
+}
+
+globalThis.window = { setTimeout, clearTimeout, zp }
+globalThis.zp = zp
+globalThis.document = {
+  getElementById: (id) => (id === 'session' ? sessionRoot : makeEl('div')),
+  addEventListener() {},
+  removeEventListener() {},
+  createElement: (tag) => makeEl(tag),
+  pointerLockElement: null,
+  fullscreenElement: null,
+  documentElement: { requestFullscreen: async () => {} },
+  exitFullscreen: async () => {},
+  exitPointerLock() {},
+  activeElement: null,
+}
+globalThis.matchMedia = () => ({ matches: false })
+globalThis.devicePixelRatio = 1
+globalThis.history = { state: null, pushState(s) { this.state = s }, replaceState(s) { this.state = s } }
+globalThis.addEventListener = (type, fn, opts) => {
+  if (!winListeners.has(type)) winListeners.set(type, [])
+  winListeners.get(type).push(fn)
+  opts?.signal?.addEventListener?.('abort', () => {
+    const list = winListeners.get(type)
+    const i = list?.indexOf(fn) ?? -1
+    if (i >= 0) list.splice(i, 1)
+  })
+}
+globalThis.removeEventListener = (type, fn) => {
+  const list = winListeners.get(type)
+  const i = list?.indexOf(fn) ?? -1
+  if (i >= 0) list.splice(i, 1)
+}
+const dispatchWin = (type) => { for (const fn of [...(winListeners.get(type) ?? [])]) fn() }
+globalThis.requestAnimationFrame = () => 1
+globalThis.cancelAnimationFrame = () => {}
+globalThis.MediaRecorder = class { constructor() { throw new Error('unsupported') } }
+
+globalThis.__zpViewR10Mocks = {
+  connect: (_h, on) => {
+    lastConnectOn = on
+    return {
+      send: (m) => lastSent.push(m),
+      move: (m) => lastSent.push(m),
+      otp() {},
+      pc: () => null,
+      close() {},
+    }
+  },
+  makeTransfer: () => ({ send: async () => {} }),
+  openSink: async () => ({ write: async () => {}, close: async () => {} }),
+  download: async () => {},
+  makeTunnel: () => ({ open() {}, data: async () => {}, close() {} }),
+  listHosts: async () => [],
+  saveHost: async () => {},
+  link: () => ({ lan() {} }),
+  cleanAddrs: () => [],
+  CLIP_MAX: 65536,
+  I: { menu: '', keyboard: '', muted: '', sound: '', full: '', info: '' },
+}
+
+const mocks = {
+  './controller': 'export const { connect } = globalThis.__zpViewR10Mocks;',
+  './files': 'export const { download, makeTransfer, openSink } = globalThis.__zpViewR10Mocks;',
+  './tunnel': 'export const { makeTunnel } = globalThis.__zpViewR10Mocks;',
+  './store': 'export const { listHosts, saveHost } = globalThis.__zpViewR10Mocks;',
+  './proto': 'export const { CLIP_MAX, cleanAddrs } = globalThis.__zpViewR10Mocks;',
+  './signal': 'export const { link } = globalThis.__zpViewR10Mocks;',
+  './icons': 'export const { I } = globalThis.__zpViewR10Mocks;',
+}
+
+globalThis.location = { origin: 'http://localhost', pathname: '/', search: '', hash: '' }
+const out = await build({
+  configFile: false, logLevel: 'silent',
+  plugins: [{
+    name: 'mock-view-r10-deps', enforce: 'pre',
+    resolveId: (id) => (id in mocks ? '\0' + id : null),
+    load: (id) => (id.startsWith('\0') ? mocks[id.slice(1)] : null),
+  }],
+  build: { write: false, lib: { entry: 'src/view.ts', formats: ['es'] } },
+})
+const { openSession } = await import('data:text/javascript;base64,' + Buffer.from(out[0].output[0].code).toString('base64'))
+
+const menuDo = (m) => els['#menu'].dispatch('click', { target: { closest: () => ({ dataset: { m } }) } })
+const barDo = (a) => els['#bar'].dispatch('click', { target: { closest: () => ({ dataset: { a } }) } })
+
+function reset() {
+  els = {}
+  winListeners = new Map()
+  lastSent = []
+  lastConnectOn = null
+  resolveTcpListen = null
+  unlistenCalls = []
+}
+
+test('held mouse buttons are released on blur and mouse pointercancel', async () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+
+  // Hold button 0, blur window -> must release button 0
+  els['#stage'].dispatch('pointerdown', { pointerType: 'mouse', pointerId: 1, button: 0, clientX: 100, clientY: 100 })
+  dispatchWin('blur')
+  await flush(10)
+  assert.ok(lastSent.some((m) => m.t === 'mb' && m.b === 0 && m.d === 0), 'blur must release held mouse button 0')
+
+  // Hold button 2, mouse pointercancel -> must release button 2
+  lastSent = []
+  els['#stage'].dispatch('pointerdown', { pointerType: 'mouse', pointerId: 2, button: 2, clientX: 100, clientY: 100 })
+  els['#stage'].dispatch('pointercancel', { pointerType: 'mouse', pointerId: 2, button: 2 })
+  assert.ok(lastSent.some((m) => m.t === 'mb' && m.b === 2 && m.d === 0), 'pointercancel must release held mouse button 2')
+
+  barDo('close')
+})
+
+test('pinch-zoom when two.dist is 0 does not produce NaN in video.style.transform', () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+
+  // Two touches at the exact same point (two.dist === 0)
+  els['#stage'].dispatch('pointerdown', { pointerType: 'touch', pointerId: 1, clientX: 200, clientY: 200, timeStamp: 10 })
+  els['#stage'].dispatch('pointerdown', { pointerType: 'touch', pointerId: 2, clientX: 200, clientY: 200, timeStamp: 10 })
+  // Move second finger by 40px so |now.dist - two.dist| > 24 enters pinch mode with two.dist === 0
+  els['#stage'].dispatch('pointermove', { pointerType: 'touch', pointerId: 2, clientX: 240, clientY: 200, timeStamp: 20 })
+  assert.ok(!String(els.video.style.transform).includes('NaN'), `transform must not contain NaN, got ${els.video.style.transform}`)
+
+  barDo('close')
+})
+
+test('close() cancels pending termTimer and unlistens tcpListen that resolves late', async () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+
+  // Queue a termOut flush (50ms timer) then close immediately
+  menuDo('term')
+  const pre = els['#panel'].querySelector('#term-out')
+  pre.textContent = ''
+  lastConnectOn.ctl({ t: 'term', s: 'should-not-flush' })
+
+  // Start tcpListen and leave it pending
+  menuDo('tcp')
+  const tcpForm = els['#panel'].querySelector('#tcpf')
+  tcpForm.dispatch('submit', { target: tcpForm })
+  assert.equal(typeof resolveTcpListen, 'function')
+
+  // Close session before either completes
+  barDo('close')
+  await flush(80)
+  assert.equal(pre.textContent, '', 'termTimer must be cleared on close')
+
+  // Resolve tcpListen after close -> must immediately call tcpUnlisten
+  resolveTcpListen({ localPort: 2222, remotePort: 22 })
+  await flush(20)
+  assert.equal(unlistenCalls.length, 1)
+  assert.equal(unlistenCalls[0][1], 2222)
+})

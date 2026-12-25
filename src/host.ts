@@ -618,9 +618,9 @@ async function attachMedia(s: Session) {
   const [vt] = src.getVideoTracks(), [at] = src.getAudioTracks()
   vt.contentHint = 'detail'
   await s.video.replaceTrack(vt)
-  if (!sessions.has(s.sid)) return
+  if (!sessions.has(s.sid)) return releaseCapture()
   if (at && at.readyState === 'live') await s.audio.replaceTrack(at)
-  if (!sessions.has(s.sid)) return
+  if (!sessions.has(s.sid)) return releaseCapture()
   await tune(s.video, s.q)
 }
 
@@ -628,7 +628,7 @@ async function recapture() {
   await grabbing?.catch(() => {}) // one already starting may still show the previous display
   const old = capture
   if ((await grabShared()) === old) return
-  for (const s of authed()) await attachMedia(s)
+  for (const s of authed()) await attachMedia(s).catch((e) => console.warn('attachMedia', e))
   stopAll(old)
   releaseCapture() // everybody may have left meanwhile
   // A recording cannot switch tracks mid-stream: hand the TV a fresh stream of the new display.
