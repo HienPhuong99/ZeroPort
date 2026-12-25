@@ -1,0 +1,292 @@
+// Round 18 tests for src/view.ts: touch drag release on blur/close, release held keys on openPanel,
+// VK_PACKET surrogate-pair emojis, and pc.getStats() rejection / post-close guard.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { build } from 'vite'
+
+const flush = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+const defer = () => { let resolve; const promise = new Promise((r) => { resolve = r }); return { promise, resolve } }
+
+function makeEl(tag = 'div') {
+  const listeners = new Map()
+  return {
+    tagName: tag.toUpperCase(),
+    hidden: false,
+    open: false,
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    dataset: {},
+    style: {},
+    clientWidth: 1000,
+    clientHeight: 500,
+    videoWidth: 0,
+    videoHeight: 0,
+    srcObject: null,
+    muted: true,
+    classList: { toggle() {}, add() {}, remove() {} },
+    addEventListener(type, fn, opts) {
+      if (!listeners.has(type)) listeners.set(type, [])
+      const entry = { fn, once: !!opts?.once }
+      listeners.get(type).push(entry)
+    },
+    removeEventListener(type, fn) {
+      const list = listeners.get(type)
+      if (!list) return
+      const i = list.findIndex((x) => x.fn === fn)
+      if (i >= 0) list.splice(i, 1)
+    },
+    dispatch(type, evt = {}) {
+      const list = [...(listeners.get(type) ?? [])]
+      for (const entry of list) {
+        if (entry.once) this.removeEventListener(type, entry.fn)
+        entry.fn({ preventDefault() {}, stopPropagation() {}, ...evt })
+      }
+    },
+    setPointerCapture() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 500 }),
+    querySelector(sel) {
+      if (!this._children) this._children = new Map()
+      if (!this._children.has(sel)) {
+        const el = makeEl(sel === 'input' ? 'input' : sel === 'form' ? 'form' : 'div')
+        this._children.set(sel, el)
+      }
+      return this._children.get(sel)
+    },
+    querySelectorAll: () => [],
+    closest: () => null,
+    contains: () => false,
+    getContext: () => ({ clearRect() {}, drawImage() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} }),
+    show() { this.open = true },
+    showModal() {
+      if (this.open) {
+        const err = new Error('dialog is already open')
+        err.name = 'InvalidStateError'
+        throw err
+      }
+      this.open = true
+    },
+    close() {
+      if (!this.open) return
+      this.open = false
+      this.dispatch('close')
+    },
+    focus() {},
+    blur() {},
+    setSelectionRange() {},
+    click() {},
+    animate() {},
+  }
+}
+
+let els = {}
+let winListeners = new Map()
+let sent = []
+let pcImpl = () => null
+let intervalFn = null
+let remoteClosed = false
+let closeCalledAt = -1
+
+const sessionRoot = makeEl('div')
+sessionRoot.querySelector = (sel) => {
+  if (!els[sel]) {
+    els[sel] = makeEl(sel === 'video' ? 'video' : sel === 'canvas' ? 'canvas' : 'div')
+    if (sel === '#menu' || sel === '#note' || sel === '#stats') els[sel].hidden = true
+  }
+  return els[sel]
+}
+
+globalThis.window = { setTimeout, clearTimeout }
+globalThis.setInterval = (fn) => { intervalFn = fn; return 1 }
+globalThis.clearInterval = () => { intervalFn = null }
+globalThis.document = {
+  getElementById: (id) => (id === 'session' ? sessionRoot : makeEl('div')),
+  addEventListener() {},
+  removeEventListener() {},
+  createElement: (tag) => makeEl(tag),
+  pointerLockElement: null,
+  fullscreenElement: null,
+  documentElement: { requestFullscreen: async () => {} },
+  exitFullscreen: async () => {},
+  exitPointerLock() {},
+  activeElement: null,
+}
+globalThis.matchMedia = () => ({ matches: false })
+globalThis.devicePixelRatio = 1
+globalThis.history = { state: null, pushState(s) { this.state = s }, replaceState(s) { this.state = s } }
+globalThis.addEventListener = (type, fn, opts) => {
+  if (!winListeners.has(type)) winListeners.set(type, [])
+  winListeners.get(type).push(fn)
+  opts?.signal?.addEventListener?.('abort', () => {
+    const list = winListeners.get(type)
+    const i = list?.indexOf(fn) ?? -1
+    if (i >= 0) list.splice(i, 1)
+  })
+}
+globalThis.removeEventListener = (type, fn) => {
+  const list = winListeners.get(type)
+  const i = list?.indexOf(fn) ?? -1
+  if (i >= 0) list.splice(i, 1)
+}
+globalThis.requestAnimationFrame = () => 1
+globalThis.cancelAnimationFrame = () => {}
+globalThis.MediaRecorder = class { constructor() { throw new Error('unsupported') } }
+
+globalThis.__zpViewR18Mocks = {
+  connect: () => ({
+    send: (m) => sent.push(m),
+    move() {},
+    otp() {},
+    pc: () => pcImpl(),
+    close() { remoteClosed = true; closeCalledAt = sent.length },
+  }),
+  makeTransfer: () => ({ send: async () => {} }),
+  openSink: async () => ({ write: async () => {}, close: async () => {} }),
+  download: async () => {},
+  makeTunnel: () => ({ open() {}, data: async () => {}, close() {} }),
+  listHosts: async () => [],
+  saveHost: async () => {},
+  link: () => ({ lan() {} }),
+  cleanAddrs: () => [],
+  CLIP_MAX: 65536,
+  I: { menu: '', keyboard: '', muted: '', sound: '', full: '', info: '' },
+}
+
+const mocks = {
+  './controller': 'export const { connect } = globalThis.__zpViewR18Mocks;',
+  './files': 'export const { download, makeTransfer, openSink } = globalThis.__zpViewR18Mocks;',
+  './tunnel': 'export const { makeTunnel } = globalThis.__zpViewR18Mocks;',
+  './store': 'export const { listHosts, saveHost } = globalThis.__zpViewR18Mocks;',
+  './proto': 'export const { CLIP_MAX, cleanAddrs } = globalThis.__zpViewR18Mocks;',
+  './signal': 'export const { link } = globalThis.__zpViewR18Mocks;',
+  './icons': 'export const { I } = globalThis.__zpViewR18Mocks;',
+}
+
+globalThis.location = { origin: 'http://localhost', pathname: '/', search: '', hash: '' }
+const out = await build({
+  configFile: false, logLevel: 'silent',
+  plugins: [{
+    name: 'mock-view-r18-deps', enforce: 'pre',
+    resolveId: (id) => (id in mocks ? '\0' + id : null),
+    load: (id) => (id.startsWith('\0') ? mocks[id.slice(1)] : null),
+  }],
+  build: { write: false, lib: { entry: 'src/view.ts', formats: ['es'] } },
+})
+const { openSession } = await import('data:text/javascript;base64,' + Buffer.from(out[0].output[0].code).toString('base64'))
+
+const menuDo = (m) => { const b = { dataset: { m } }; els['#menu'].dispatch('click', { target: { closest: () => b } }) }
+const barDo = (a) => { const b = { dataset: { a } }; els['#bar'].dispatch('click', { target: { closest: () => b } }) }
+const winDispatch = (type, evt = {}) => {
+  const list = [...(winListeners.get(type) ?? [])]
+  for (const fn of list) fn({ preventDefault() {}, stopPropagation() {}, target: { closest: () => null }, ...evt })
+}
+const touchEvt = (pointerId, timeStamp, x = 100, y = 100) => ({
+  pointerId, pointerType: 'touch', clientX: x, clientY: y, timeStamp,
+})
+
+function reset() {
+  els = {}
+  winListeners = new Map()
+  sent = []
+  pcImpl = () => null
+  intervalFn = null
+  remoteClosed = false
+  closeCalledAt = -1
+}
+
+function startTouchDrag() {
+  els['#stage'].dispatch('pointerdown', touchEvt(1, 1000))
+  els['#stage'].dispatch('pointerup', touchEvt(1, 1050))
+  sent.length = 0
+  els['#stage'].dispatch('pointerdown', touchEvt(2, 1200))
+  assert.deepEqual(sent.filter((m) => m.t === 'mb'), [{ t: 'mb', b: 0, d: 1, x: 0.1, y: 0.2 }])
+}
+
+test('touch double-tap-and-hold drag releases on blur without duplicate release', async () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+
+  startTouchDrag()
+  sent.length = 0
+
+  winDispatch('blur')
+  await flush(0)
+  assert.deepEqual(sent.filter((m) => m.t === 'mb'), [{ t: 'mb', b: 0, d: 0 }])
+
+  sent.length = 0
+  winDispatch('blur')
+  els['#stage'].dispatch('pointerup', touchEvt(2, 1400))
+  await flush(0)
+  assert.deepEqual(sent.filter((m) => m.t === 'mb'), [])
+
+  barDo('close')
+})
+
+test('touch double-tap-and-hold drag releases on close before remote.close()', () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+
+  startTouchDrag()
+  sent.length = 0
+
+  barDo('close')
+  assert.equal(remoteClosed, true)
+  const releases = sent.slice(0, closeCalledAt).filter((m) => m.t === 'mb')
+  assert.deepEqual(releases, [{ t: 'mb', b: 0, d: 0 }])
+})
+
+test('opening a modal panel releases held keys', async () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+
+  winDispatch('keydown', { code: 'ShiftLeft', key: 'Shift', keyCode: 16 })
+  await flush(0)
+  assert.deepEqual(sent, [{ t: 'k', c: 'ShiftLeft', d: 1 }])
+
+  sent.length = 0
+  menuDo('power')
+  await flush(0)
+  assert.equal(els['#panel'].open, true)
+  assert.deepEqual(sent, [{ t: 'k', c: 'ShiftLeft', d: 0 }])
+
+  barDo('close')
+})
+
+test('VK_PACKET surrogate-pair emoji forwards as tx, skips #kb target and multi-char named keys', async () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+
+  winDispatch('keydown', { keyCode: 231, code: '', key: '😀' })
+  winDispatch('keydown', { keyCode: 231, code: '', key: '😀', target: els['#kb'] })
+  winDispatch('keydown', { keyCode: 231, code: '', key: 'Process' })
+  await flush(0)
+  assert.deepEqual(sent, [{ t: 'tx', s: '😀' }])
+
+  barDo('close')
+})
+
+test('pc.getStats() rejection is handled and post-close resolution does not update #stats', async () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+
+  barDo('stats')
+  assert.equal(els['#stats'].hidden, false)
+  assert.equal(typeof intervalFn, 'function')
+
+  pcImpl = () => ({ getStats: () => Promise.reject(new Error('pc closed')) })
+  await intervalFn()
+  assert.equal(els['#stats'].textContent, '')
+
+  const statsDeferred = defer()
+  pcImpl = () => ({ getStats: () => statsDeferred.promise })
+  const pending = intervalFn()
+  barDo('close')
+
+  const report = new Map([
+    ['v1', { type: 'inbound-rtp', kind: 'video', timestamp: 1000, bytesReceived: 2048, frameWidth: 1920, frameHeight: 1080, framesPerSecond: 60, codecId: 'c1' }],
+    ['c1', { mimeType: 'video/H264' }],
+  ])
+  statsDeferred.resolve(report)
+  await pending
+  assert.equal(els['#stats'].textContent, '')
+})
