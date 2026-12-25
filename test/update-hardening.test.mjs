@@ -1,7 +1,7 @@
 // Hardening tests for electron/update.js (fake fetch only, never hits GitHub or runs an installer).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { latest, install } from '../electron/update.js'
+import { latest, install, downloadWithIdleTimeout } from '../electron/update.js'
 
 function mockRelease({ url = 'https://example.invalid/setup.exe', digest, onDownload, onApi }) {
   const calls = []
@@ -70,4 +70,41 @@ test('install prevents concurrent downloads and unlocks after failure', async ()
   // Lock must be released after failure so a retry can proceed.
   mockRelease({ digest: 'sha256:' + 'd'.repeat(64) })
   await assert.rejects(install('0.2.5'), /SHA-256 không khớp/)
+})
+
+test('downloadWithIdleTimeout completes a slow trickle stream longer than idleMs', async () => {
+  const parts = ['part1-', 'part2-', 'part3-', 'part4']
+  globalThis.fetch = async (_url, init) => {
+    assert.ok(init?.signal)
+    const body = new ReadableStream({
+      async start(controller) {
+        for (const p of parts) {
+          await new Promise((r) => setTimeout(r, 45))
+          controller.enqueue(new TextEncoder().encode(p))
+        }
+        controller.close()
+      },
+    })
+    return { ok: true, body }
+  }
+  const buf = await downloadWithIdleTimeout('https://example.invalid/setup.exe', 100)
+  assert.equal(buf.toString('utf8'), parts.join(''))
+})
+
+test('downloadWithIdleTimeout aborts a stalled stream after idleMs', async () => {
+  globalThis.fetch = async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('first'))
+        // stall forever afterwards
+      },
+    })
+    return { ok: true, body }
+  }
+  const t0 = Date.now()
+  await assert.rejects(
+    downloadWithIdleTimeout('https://example.invalid/setup.exe', 60),
+    (err) => err?.name === 'TimeoutError',
+  )
+  assert.ok(Date.now() - t0 < 500, 'should abort promptly after idle timeout')
 })

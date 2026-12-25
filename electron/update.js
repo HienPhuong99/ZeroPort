@@ -7,7 +7,7 @@ import os from 'node:os'
 import { writeAtomic } from './atomic.js'
 
 const API = 'https://api.github.com/repos/HienPhuong99/ZeroPort/releases/latest'
-const API_TIMEOUT = 15_000, DL_TIMEOUT = 120_000
+const API_TIMEOUT = 15_000, IDLE_TIMEOUT = 60_000
 
 /** True when version `a` is newer than `b` ("0.2.10" > "0.2.9"). */
 export function newer(a, b) {
@@ -40,6 +40,41 @@ export async function check(current, packaged) {
   return { current, latest: l.latest, available: newer(l.latest, current), auto: process.platform === 'win32' && packaged && !!l.exe }
 }
 
+export async function downloadWithIdleTimeout(url, idleMs = IDLE_TIMEOUT) {
+  const ac = new AbortController()
+  let timer, reader = null
+  const bump = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      const err = new DOMException('Quá thời gian tải bản cập nhật', 'TimeoutError')
+      ac.abort(err)
+      void reader?.cancel(err).catch(() => {})
+    }, idleMs)
+  }
+  bump()
+  try {
+    const r = await fetch(url, { headers: { 'user-agent': 'ZeroPort' }, signal: ac.signal })
+    if (!r.ok) throw new Error(`Tải thất bại: ${r.status}`)
+    if (!r.body?.getReader) {
+      const buf = Buffer.from(await r.arrayBuffer())
+      if (ac.signal.aborted) throw ac.signal.reason
+      return buf
+    }
+    reader = r.body.getReader()
+    const chunks = []
+    while (true) {
+      bump()
+      const { done, value } = await reader.read()
+      if (ac.signal.aborted) throw ac.signal.reason
+      if (done) break
+      chunks.push(Buffer.from(value))
+    }
+    return Buffer.concat(chunks)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Downloads the installer, checks GitHub's SHA-256, starts it silently and returns; the caller quits the app. */
 export async function install(current) {
   if (installing) throw new Error('Đang tải và cài bản cập nhật')
@@ -50,9 +85,7 @@ export async function install(current) {
     if (!newer(l.latest, current)) throw new Error('Đang là bản mới nhất')
     if (!l.exe || !/^[0-9a-f]{64}$/.test(l.exe.sha256)) throw new Error('Bản phát hành không có tệp cài Windows kèm SHA-256')
     if (!/^https:\/\//i.test(String(l.exe.url))) throw new Error('URL bản cập nhật không hợp lệ')
-    const r = await fetch(l.exe.url, { headers: { 'user-agent': 'ZeroPort' }, signal: AbortSignal.timeout(DL_TIMEOUT) })
-    if (!r.ok) throw new Error(`Tải thất bại: ${r.status}`)
-    const buf = Buffer.from(await r.arrayBuffer())
+    const buf = await downloadWithIdleTimeout(l.exe.url)
     if (createHash('sha256').update(buf).digest('hex') !== l.exe.sha256) throw new Error('SHA-256 không khớp — huỷ cập nhật')
     const file = join(os.tmpdir(), `ZeroPort-update-${l.latest}.exe`)
     await writeAtomic(file, () => buf)
