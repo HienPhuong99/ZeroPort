@@ -179,7 +179,7 @@ export async function totpEnable(secret: string, code: string) {
   await save()
   return true
 }
-export async function totpDisable() { cfg.totp = undefined; await save() }
+export async function totpDisable() { cfg.totp = undefined; otpGrace.clear(); await save() }
 
 // ---- signaling --------------------------------------------------------------------------------
 
@@ -207,7 +207,9 @@ async function onSignal(env: Envelope) {
   if (!s || s.dev.devId !== dev.devId) return
   const addIce = (c: RTCIceCandidateInit) => s.pc.addIceCandidate(c).catch(() => {})
   if (env.t === 'answer') {
+    if (typeof body.sdp !== 'string' || s.pc.remoteDescription) return
     await s.pc.setRemoteDescription({ type: 'answer', sdp: body.sdp })
+    if (!sessions.has(body.sid)) return
     for (const c of s.ice.splice(0)) await addIce(c)
   } else if (env.t === 'ice') s.pc.remoteDescription ? await addIce(body.c) : s.ice.push(body.c)
   else if (env.t === 'bye') end(s)
@@ -300,19 +302,29 @@ async function onCtl(s: Session, file: RTCDataChannel, m: Ctl) {
 }
 
 async function checkOtp(s: Session, file: RTCDataChannel, code: string) {
+  if (!cfg.totp) {
+    s.otp = undefined
+    tell(s, { t: 'otp', ok: 1 })
+    return admit(s, file)
+  }
   const now = Date.now()
   otpFails = otpFails.filter((t) => now - t < 15 * 60_000)
   // Global brake: 10 wrong codes in 15 minutes (any device) and every attempt is refused until they age out.
   if (otpFails.length >= 10) return tell(s, { t: 'otp', bad: 1, msg: 'Sai quá nhiều lần — thử lại sau 15 phút' })
-  let step = await verifyTotp(cfg.totp!.secret, code, cfg.totp!.last)
+  let step = await verifyTotp(cfg.totp.secret, code, cfg.totp.last)
   if (!s.otp || !sessions.has(s.sid)) return // ended, or another message already passed while we were checking
-  if (step <= cfg.totp!.last) step = -1 // a parallel session used this code meanwhile
+  if (!cfg.totp) {
+    s.otp = undefined
+    tell(s, { t: 'otp', ok: 1 })
+    return admit(s, file)
+  }
+  if (step <= cfg.totp.last) step = -1 // a parallel session used this code meanwhile
   if (step < 0) {
     otpFails.push(now)
     if (++s.otp!.tries >= 5) return end(s)
     return tell(s, { t: 'otp', bad: 1 })
   }
-  cfg.totp!.last = step
+  cfg.totp.last = step
   s.otp = undefined
   tell(s, { t: 'otp', ok: 1 })
   await admit(s, file)
@@ -320,6 +332,7 @@ async function checkOtp(s: Session, file: RTCDataChannel, code: string) {
 
 /** Fully authenticated: from here on what the controller sends reaches the machine (files, input, clipboard). */
 async function admit(s: Session, file: RTCDataChannel) {
+  clearTimeout(lockTimer)
   s.authed = true
   s.otpOk = !!cfg.totp
   s.dev.seen = Date.now()
@@ -333,7 +346,10 @@ async function admit(s: Session, file: RTCDataChannel) {
     onClose: (id) => zp.tcpHostDrop(s.sid, id),
   })
   await attachMedia(s)
-  tell(s, { t: 'state', name: cfg.name, platform: zp.platform, locked, ...privacy, macs: await zp.macs(), lan: await zp.lanAddrs(), ...(await zp.displays()), ...(update ? { update } : {}) })
+  if (!sessions.has(s.sid)) return
+  const [macs, lan, displays] = await Promise.all([zp.macs(), zp.lanAddrs(), zp.displays()])
+  if (!sessions.has(s.sid)) return
+  tell(s, { t: 'state', name: cfg.name, platform: zp.platform, locked, ...privacy, macs, lan, ...displays, ...(update ? { update } : {}) })
   syncSessions()
   void save()
 }
@@ -505,28 +521,35 @@ async function record(id: number) {
   wantRec = id
   rec?.stop()
   rec = null
-  const src = await acquire()
-  if (wantRec !== id) return releaseCapture()
-  const type = TV_TYPES.find((t) => MediaRecorder.isTypeSupported(t))
-  if (!type) throw new Error('Máy này không ghi được H.264/MP4 để chiếu lên TV')
-  const v = document.createElement('video')
-  v.muted = true
-  v.srcObject = new MediaStream(src.getVideoTracks())
-  await v.play()
-  if (wantRec !== id) return void (v.srcObject = null)
-  const k = Math.min(1, 1920 / v.videoWidth, 1080 / v.videoHeight)
-  const even = (n: number) => Math.max(2, Math.round(n * k / 2) * 2)
-  const c = Object.assign(document.createElement('canvas'), { width: even(v.videoWidth), height: even(v.videoHeight) })
-  const g = c.getContext('2d')!
-  const paint = setInterval(() => g.drawImage(v, 0, 0, c.width, c.height), 1000 / 30) // timers, not rAF: the window may be hidden
-  g.drawImage(v, 0, 0, c.width, c.height)
-  const [vt] = c.captureStream(30).getVideoTracks()
-  const stream = new MediaStream([vt, ...(type.includes('mp4a') ? src.getAudioTracks() : [])])
-  const r = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6_000_000, videoKeyFrameIntervalDuration: 1000 } as MediaRecorderOptions)
-  let q = Promise.resolve() // chunks must reach the TV in order
-  r.ondataavailable = (e) => { if (e.data.size) q = q.then(async () => zp.castData(id, new Uint8Array(await e.data.arrayBuffer()))) }
-  rec = { id, stop() { r.state !== 'inactive' && r.stop(); clearInterval(paint); vt.stop(); v.srcObject = null } }
-  r.start(250)
+  let v: HTMLVideoElement | null = null
+  try {
+    const src = await acquire()
+    if (wantRec !== id) return releaseCapture()
+    const type = TV_TYPES.find((t) => MediaRecorder.isTypeSupported(t))
+    if (!type) throw new Error('Máy này không ghi được H.264/MP4 để chiếu lên TV')
+    v = document.createElement('video')
+    v.muted = true
+    v.srcObject = new MediaStream(src.getVideoTracks())
+    await v.play()
+    if (wantRec !== id) { v.srcObject = null; return releaseCapture() }
+    const k = Math.min(1, 1920 / v.videoWidth, 1080 / v.videoHeight)
+    const even = (n: number) => Math.max(2, Math.round(n * k / 2) * 2)
+    const c = Object.assign(document.createElement('canvas'), { width: even(v.videoWidth), height: even(v.videoHeight) })
+    const g = c.getContext('2d')!
+    const paint = setInterval(() => g.drawImage(v!, 0, 0, c.width, c.height), 1000 / 30) // timers, not rAF: the window may be hidden
+    g.drawImage(v, 0, 0, c.width, c.height)
+    const [vt] = c.captureStream(30).getVideoTracks()
+    const stream = new MediaStream([vt, ...(type.includes('mp4a') ? src.getAudioTracks() : [])])
+    const r = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6_000_000, videoKeyFrameIntervalDuration: 1000 } as MediaRecorderOptions)
+    let q = Promise.resolve() // chunks must reach the TV in order
+    r.ondataavailable = (e) => { if (e.data.size) q = q.then(async () => zp.castData(id, new Uint8Array(await e.data.arrayBuffer()))) }
+    rec = { id, stop() { r.state !== 'inactive' && r.stop(); clearInterval(paint); vt.stop(); if (v) v.srcObject = null } }
+    r.start(250)
+  } catch (err) {
+    if (v) v.srcObject = null
+    if (wantRec === id) { wantRec = 0; releaseCapture() }
+    throw err
+  }
 }
 
 function stopRecord(id: number) {
@@ -542,7 +565,9 @@ async function attachMedia(s: Session) {
   const [vt] = src.getVideoTracks(), [at] = src.getAudioTracks()
   vt.contentHint = 'detail'
   await s.video.replaceTrack(vt)
+  if (!sessions.has(s.sid)) return
   if (at && at.readyState === 'live') await s.audio.replaceTrack(at)
+  if (!sessions.has(s.sid)) return
   await tune(s.video, s.q)
 }
 
