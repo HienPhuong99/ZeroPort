@@ -480,6 +480,21 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   const PAD = '_'.repeat(60)
   let last = (kb.value = PAD)
   const focusKb = () => { kb.focus(); kb.setSelectionRange(kb.value.length, kb.value.length) }
+  // Android's Back button hides the keyboard but leaves the field focused: the keyboard button would then need two taps, and the
+  // keyboard would come back with the app. ponytail: seen as a view back at its full height for this width; a floating keyboard looks the same.
+  let vw = 0, vh = 0, vt = 0
+  const full: Record<number, number> = {}
+  if (globalThis.visualViewport) full[visualViewport!.width] = visualViewport!.height
+  globalThis.visualViewport?.addEventListener('resize', () => {
+    clearTimeout(vt) // turning the phone changes the size in several steps
+    vt = window.setTimeout(() => {
+      const { width, height } = globalThis.visualViewport!
+      full[width] = Math.max(full[width] ?? 0, height)
+      if (width === vw && height - vh > 120 && height > full[width] - 60 && document.activeElement === kb) kb.blur()
+      vw = width
+      vh = height
+    }, 300)
+  }, sig)
   kb.addEventListener('input', () => {
     const v = kb.value
     // Whole characters, not UTF-16 units: one Backspace on the host removes a whole emoji.
@@ -528,7 +543,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       r.ondataavailable = (e) => parts.push(e.data)
       r.onstop = () => {
         if (rec === r) rec = null // ended by itself: the connection dropped
-        void download(new Blob(parts, { type: r.mimeType }), `zeroport-${stamp()}.${r.mimeType.includes('mp4') ? 'mp4' : 'webm'}`).then(() => say('Đã lưu bản ghi'), () => say('Lưu bản ghi thất bại'))
+        void download(new Blob(parts, { type: r.mimeType }), `zeroport-${stamp()}.${/mp4/.test(r.mimeType) ? 'mp4' : /matroska/.test(r.mimeType) ? 'mkv' : 'webm'}`).then(() => say('Đã lưu bản ghi'), () => say('Lưu bản ghi thất bại'))
       }
       r.start(1000)
     } catch {
