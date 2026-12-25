@@ -139,3 +139,13 @@ test('files and tunnels keep little queued on the channel: a burst overruns a ne
   assert.ok(b.sent >= size)
   assert.ok(a.most <= 100_000 && b.most <= 100_000, `queued ${a.most} and ${b.most} bytes`)
 })
+
+test('a file is read in large blocks and still sent in small messages', async () => {
+  const [txCh, rxCh] = mockPair(), payload = Buffer.alloc(2_500_000, 'ZeroPort thử '), chunks = [], reads = []
+  const done = new Promise((res) => makeTransfer(rxCh, async () => ({ write: async (c) => { chunks.push(Buffer.from(c)) }, close: async (ok) => res(ok) }), () => {}))
+  await makeTransfer(txCh, async () => {}, () => {}).send('big.bin', payload.length, async (o, n) => { reads.push(n); return new Uint8Array(payload.subarray(o, o + n)) })
+  assert.equal(await done, true)
+  assert.ok(Buffer.concat(chunks).equals(payload))
+  assert.ok(chunks.every((c) => c.length <= 16384))
+  assert.ok(reads.length <= 4 && Math.max(...reads) <= 1 << 20, String(reads)) // the desktop app refuses more than 1 MB at once
+})

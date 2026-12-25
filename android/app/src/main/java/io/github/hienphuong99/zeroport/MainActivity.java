@@ -13,6 +13,9 @@ import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -65,6 +68,20 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 return null;
             }
+        }
+
+        /** Hides the system bars. Capacitor refuses the full screen that a page asks for. */
+        @JavascriptInterface
+        public void fullScreen(boolean on) {
+            runOnUiThread(() -> {
+                WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                if (on) {
+                    bars.hide(WindowInsetsCompat.Type.systemBars());
+                } else {
+                    bars.show(WindowInsetsCompat.Type.systemBars());
+                }
+            });
         }
 
         @JavascriptInterface

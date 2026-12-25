@@ -2,6 +2,7 @@
 // each is a JSON header string {name,size} followed by exactly `size` bytes of binary chunks.
 // A sender that cannot go on sends the header again with size -1: every version drops the half file (up to 0.2.5 without telling the user).
 const CHUNK = 16 * 1024 // safe message size in every browser
+const BLOCK = 1 << 20 // read at once: Android opens the picked file again for every read, 65 ms each on an emulator
 /** Bytes to queue on a data channel. Megabytes at once overrun a new connection: a mass of packets is lost and everything on it, input too, stands still for seconds. */
 export const HIGH = 64 << 10
 
@@ -63,13 +64,17 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
       if (ch.readyState !== 'open') throw new Error('channel closed')
       ch.send(JSON.stringify({ name, size }))
       try {
-        for (let o = 0; o < size; o += CHUNK) {
-          if (ch.bufferedAmount > HIGH) await drained(ch)
-          if (ch.readyState !== 'open') throw new Error('channel closed')
-          const n = Math.min(CHUNK, size - o), chunk = await read(o, n)
-          if (chunk.byteLength !== n) throw new Error('tệp bị cắt ngắn trong lúc gửi')
-          ch.send(chunk as ArrayBuffer)
-          progress('up', name, o + n, size)
+        for (let at = 0, n; at < size; at += n) {
+          n = Math.min(at ? BLOCK : CHUNK, size - at) // little at first: a file that cannot be read is found out at once
+          const block = new Uint8Array(await read(at, n))
+          if (block.length !== n) throw new Error('tệp bị cắt ngắn trong lúc gửi')
+          for (let o = 0; o < block.length; o += CHUNK) {
+            if (ch.bufferedAmount > HIGH) await drained(ch)
+            if (ch.readyState !== 'open') throw new Error('channel closed')
+            const chunk = block.subarray(o, o + CHUNK)
+            ch.send(chunk)
+            progress('up', name, at + o + chunk.length, size)
+          }
         }
       } catch (err) {
         if (ch.readyState === 'open') ch.send(JSON.stringify({ name, size: -1 }))
