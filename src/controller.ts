@@ -189,6 +189,7 @@ export function connect(host: HostEntry, on: Events): Remote {
     closed = true
     if (sid) void sendFor(sid, 'bye', {})
     offMsg()
+    offPresence()
     document.removeEventListener('visibilitychange', wake)
     removeEventListener('online', wake)
     teardown()
@@ -196,6 +197,13 @@ export function connect(host: HostEntry, on: Events): Remote {
   }
 
   dial()
+  // The host came online after the last hello, which nobody got: say it again now, not when the wait is over.
+  let was = sig.online
+  const offPresence = sig.onPresence((on) => {
+    const back = on && !was
+    was = on
+    if (back && !closed && (!pc || pc.connectionState === 'disconnected')) { tries = 0; dial() }
+  })
   return {
     send: (m) => { if (authed && !otpWait && ctl?.readyState === 'open') ctl.send(JSON.stringify(m)) },
     move: (m) => { if (authed && !otpWait && mv?.readyState === 'open') mv.send(JSON.stringify(m)) },
