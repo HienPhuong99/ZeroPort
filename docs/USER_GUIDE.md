@@ -133,7 +133,7 @@ Trên thẻ máy ở **Máy của tôi**:
 
 ### App ZeroPort trên Android TV / Google TV
 - Cài `ZeroPort-android.apk` lên TV (qua USB, hoặc app “Send files to TV” / “Downloader”). App hiện trong danh sách ứng dụng của TV.
-- TV đóng vai **thiết bị điều khiển**: ghép cặp bằng cách gõ mã vào ô *Thêm* (hoặc ghép trên điện thoại rồi dùng điện thoại). Dùng phím mũi tên và OK của remote để chọn nút. Trong phiên, phím mũi tên được gửi sang máy host; bấm phím **Menu** trên remote để nhảy lên thanh công cụ.
+- TV đóng vai **thiết bị điều khiển**: ghép cặp bằng cách gõ mã vào ô *Thêm* (hoặc ghép trên điện thoại rồi dùng điện thoại). Dùng phím mũi tên và OK của remote để chọn nút. Trong phiên, phím mũi tên và OK được gửi sang máy host. Bấm **Back** (quay lại) để lên thanh công cụ, bấm **mũi tên xuống** để trở về điều khiển máy host, bấm **Back** khi đang ở thanh công cụ để ngắt phiên.
 
 ---
 

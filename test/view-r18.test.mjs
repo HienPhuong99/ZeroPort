@@ -172,7 +172,8 @@ const out = await build({
   }],
   build: { write: false, lib: { entry: 'src/view.ts', formats: ['es'] } },
 })
-const { openSession } = await import('data:text/javascript;base64,' + Buffer.from(out[0].output[0].code).toString('base64'))
+const viewUrl = 'data:text/javascript;base64,' + Buffer.from(out[0].output[0].code).toString('base64')
+const { openSession } = await import(viewUrl)
 
 const menuDo = (m) => { const b = { dataset: { m } }; els['#menu'].dispatch('click', { target: { closest: () => b } }) }
 const barDo = (a) => { const b = { dataset: { a } }; els['#bar'].dispatch('click', { target: { closest: () => b } }) }
@@ -366,4 +367,31 @@ test('the Android app goes full screen by itself and is back to normal when the 
     barDo('close') // was not full screen: nothing to undo
     assert.equal(asked.length, 4)
   } finally { delete window.zpAndroid; el.requestFullscreen = before }
+})
+
+test('Android TV: OK reaches the host, Back goes to the toolbar and Down returns to the picture', async () => {
+  reset()
+  globalThis.zpAndroid = { tv: () => true }
+  try {
+    const { openSession } = await import(viewUrl + '#tv') // what kind of device it is, is asked once
+    openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+    const bar = els['#bar'], button = { focus() { document.activeElement = button }, blur() { document.activeElement = null }, closest: (s) => (s.includes('#bar') ? bar : null) }
+    bar.contains = (e) => e === button
+    bar.querySelector = () => button
+    const press = async (key, code = key) => {
+      for (const type of ['keydown', 'keyup']) winDispatch(type, { key, code, keyCode: 0, ...(document.activeElement ? { target: button } : {}) })
+      await flush()
+      return sent.splice(0).filter((m) => m.t === 'k').map((m) => m.c + (m.d ? '+' : '-')).join(' ')
+    }
+    assert.equal(await press('Enter', ''), 'Enter+ Enter-') // the OK button has no code
+    winDispatch('popstate')
+    assert.equal(document.activeElement, button)
+    assert.equal(remoteClosed, false)
+    assert.equal(await press('ArrowRight'), '')
+    assert.equal(document.activeElement, button)
+    assert.equal(await press('ArrowDown'), '')
+    assert.equal(document.activeElement, null)
+    assert.equal(await press('ArrowDown'), 'ArrowDown+ ArrowDown-')
+    barDo('close')
+  } finally { document.activeElement = null; delete globalThis.zpAndroid }
 })

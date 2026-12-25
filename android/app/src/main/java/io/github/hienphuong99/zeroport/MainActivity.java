@@ -4,6 +4,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -68,6 +69,11 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 return null;
             }
+        }
+
+        @JavascriptInterface
+        public boolean tv() {
+            return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION;
         }
 
         /** Hides the system bars. Capacitor refuses the full screen that a page asks for. */
