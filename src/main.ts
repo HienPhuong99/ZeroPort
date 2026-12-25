@@ -166,6 +166,10 @@ async function render() {
   }
 }
 
+// A session or the wall covers the home screen: Tab, a TV remote and a screen reader must not reach what is behind it.
+const back = () => { app.inert = false; void render() }
+const enter = (h: HostEntry) => { app.inert = true; openSession(h, back) }
+
 app.addEventListener('submit', (e) => {
   e.preventDefault()
   const input = (e.target as HTMLFormElement).elements.namedItem('code') as HTMLInputElement
@@ -178,8 +182,8 @@ app.addEventListener('click', async (e) => {
   const act = btn.dataset.act
   const host = hosts.find((h) => h.hostId === btn.closest<HTMLElement>('[data-host]')?.dataset.host)
   const devId = btn.closest<HTMLElement>('[data-dev]')?.dataset.dev
-  if (act === 'connect' && host) openSession(host, render)
-  else if (act === 'wall' && hosts.length) openWall(hosts, (h) => openSession(h, render), render)
+  if (act === 'connect' && host) enter(host)
+  else if (act === 'wall' && hosts.length) { app.inert = true; openWall(hosts, enter, back) }
   else if (act === 'pop' && host) window.open(`#c=${host.hostId}`, '_blank')
   else if (act === 'rename' && host) {
     const name = await ask('Tên máy', host.name)
@@ -344,7 +348,7 @@ async function openLink() {
     const id = location.hash.slice(3)
     history.replaceState(null, '', location.pathname + location.search)
     const target = hosts.find((h) => h.hostId === id)
-    if (target) openSession(target, render)
+    if (target) enter(target)
   }
 }
 function showBootError(err: unknown) {
