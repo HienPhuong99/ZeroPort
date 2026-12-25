@@ -1,6 +1,7 @@
 // LAN signaling server (electron/lan.js): envelopes in, SSE out per device, and a stranger on the LAN can't crash it.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import net from 'node:net'
 import * as lan from '../electron/lan.js'
 
@@ -55,4 +56,13 @@ test('envelopes, per-device SSE, malformed requests, per-address limit', async (
     assert.match(await raw(port, 'GET /m?d=bad HTTP/1.1\r\nHost: a\r\n\r\n'), /^HTTP\/1\.1 400/)
     assert.ok(lan.addrs().every((x) => x.endsWith(`:${port}`)))
   } finally { lan.stop() }
+})
+
+test('port taken: one of the next nine, not a random one that changes with every restart', async () => {
+  const blocker = http.createServer()
+  await new Promise((r) => blocker.once('error', r).listen(lan.PORT, r)) // or somebody else has it already
+  try {
+    const p = await lan.start(() => {}, () => false)
+    assert.ok(p > lan.PORT && p < lan.PORT + 10, `port ${p}`)
+  } finally { lan.stop(); blocker.close() }
 })

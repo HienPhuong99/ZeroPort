@@ -26,11 +26,15 @@ export function start(onEnvelope, onTv) {
   })
   server.headersTimeout = 10_000
   server.requestTimeout = 0 // SSE and TV streams stay open
-  // 47800 when free, so a controller's saved address stays valid across restarts; any port otherwise (second instance).
+  // 47800, or the next free one (another program or a second instance has it): the same port after a restart, so a
+  // controller's saved address stays valid. Any port if ten in a row are taken.
   const srv = server
+  let next = PORT
   return new Promise((resolve) => {
     srv.once('listening', () => resolve((port = srv.address().port)))
-    srv.once('error', () => srv.listen(0))
+    const retry = () => { if (next < PORT + 10) srv.listen(++next < PORT + 10 ? next : 0) }
+    srv.on('error', retry)
+    srv.once('listening', () => srv.off('error', retry))
     srv.listen(PORT)
   }).then((p) => { srv.on('error', (e) => console.warn('lan', e)); return p })
 }
