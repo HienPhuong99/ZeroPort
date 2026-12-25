@@ -203,6 +203,19 @@ test('files picked for a viewer that leaves are closed again', async () => {
   assert.deepEqual(done.sort(), [7, 8])
 })
 
+test('a picked file that cannot be read is reported and the others are sent', async () => {
+  picked = [{ name: 'locked.bin', error: 'in use' }, { id: 9, name: 'fine.txt', size: 0 }]
+  done.length = 0
+  const x = await a.dial(); await x.connected()
+  x.say({ t: 'pull' })
+  await until(() => x.got('note').length, 'note')
+  assert.match(x.got('note')[0].s, /locked\.bin.*in use/)
+  assert.deepEqual(x.pc.ch.file.sent.map((m) => JSON.parse(m).name), ['fine.txt'])
+  await until(() => done.length, 'closed')
+  assert.deepEqual(done, [9])
+  await x.bye()
+})
+
 test('the viewer is told when a file could not be saved', async () => {
   const x = await a.dial(); await x.connected()
   const file = x.pc.ch.file

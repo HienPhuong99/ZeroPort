@@ -218,7 +218,7 @@ ipcMain.handle('file:write', async (e, id, chunk) => {
   if (!mine(e)) return
   const f = incoming.get(id)
   if (!f) throw new Error('bad file id')
-  await f.fh.write(Buffer.from(chunk))
+  await f.fh.writeFile(Buffer.from(chunk)) // appends here, and unlike write() never stops halfway without an error
 })
 async function cleanupFiles() {
   for (const [id, f] of incoming) {
@@ -242,15 +242,16 @@ ipcMain.handle('file:pick', async (e) => {
   if (!mine(e)) return []
   const { filePaths } = await dialog.showOpenDialog({ title: 'ZeroPort — chọn tệp để gửi', properties: ['openFile', 'multiSelections'] })
   return Promise.all(filePaths.map(async (path) => {
-    const fh = await open(path, 'r')
+    let fh
     try {
+      fh = await open(path, 'r')
       const size = (await fh.stat()).size
       const id = ++nextId
       outgoing.set(id, fh)
       return { id, name: basename(path), size }
-    } catch (err) {
-      await fh.close().catch(() => {})
-      throw err
+    } catch (err) { // reported with its name: the other files still go, and are closed again afterwards
+      await fh?.close().catch(() => {})
+      return { name: basename(path), error: err.code === 'EBUSY' ? 'tệp đang được chương trình khác dùng' : err.message }
     }
   }))
 })

@@ -435,11 +435,11 @@ const handlers: Record<string, (s: Session, m: Ctl) => unknown> = {
     const files = await zp.filePick()
     try {
       for (const f of files) { // one that cannot be read must not hold back the others
-        await s.files!.send(f.name, f.size, (o, n) => zp.fileRead(f.id, o, n))
+        await (f.error ? Promise.reject(new Error(f.error)) : s.files!.send(f.name, f.size, (o, n) => zp.fileRead(f.id, o, n)))
           .catch((e: any) => tell(s, { t: 'note', s: `Máy chủ không gửi được “${f.name}”: ${e?.message ?? e}`, ms: 10_000 }))
       }
     }
-    finally { for (const f of files) void zp.fileDone(f.id) } // also the ones never sent because the viewer left
+    finally { for (const f of files) if (!f.error) void zp.fileDone(f.id) } // also the ones never sent because the viewer left
   },
   /** lock | logoff | restart | shutdown — the controller asks for confirmation before sending. */
   async power(s, m) {
