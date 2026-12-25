@@ -286,5 +286,8 @@ test('a viewer is told whether this computer has sound to send', async () => {
     }
     pcs = []
     assert.equal(await told(), false)
+    media.getDisplayMedia = async () => { const c = grabbed(); c.getAudioTracks()[0].stop(); return c } // speakers unplugged
+    pcs = []
+    assert.equal(await told(), false)
   } finally { media.getDisplayMedia = good }
 })

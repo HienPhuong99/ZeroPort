@@ -727,8 +727,9 @@ async function attachMedia(s: Session) {
   await s.video.replaceTrack(s.copy ?? vt)
   s.src = src
   if (!sessions.has(s.sid)) return releaseCapture()
-  if (at && at.readyState === 'live') await s.audio.replaceTrack(at)
-  tell(s, { t: 'state', audio: !!at })
+  const sound = at?.readyState === 'live'
+  if (sound) await s.audio.replaceTrack(at)
+  tell(s, { t: 'state', audio: sound })
   if (!sessions.has(s.sid)) return releaseCapture()
   await tune(s)
 }
