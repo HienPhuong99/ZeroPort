@@ -522,6 +522,15 @@ async function record(id: number) {
   rec?.stop()
   rec = null
   let v: HTMLVideoElement | null = null
+  let paint: ReturnType<typeof setInterval> | undefined
+  let vt: MediaStreamTrack | null = null
+  const cleanup = () => {
+    clearInterval(paint)
+    paint = undefined
+    vt?.stop()
+    vt = null
+    if (v) { v.srcObject = null; v = null }
+  }
   try {
     const src = await acquire()
     if (wantRec !== id) return releaseCapture()
@@ -531,22 +540,25 @@ async function record(id: number) {
     v.muted = true
     v.srcObject = new MediaStream(src.getVideoTracks())
     await v.play()
-    if (wantRec !== id) { v.srcObject = null; return releaseCapture() }
+    if (wantRec !== id) { cleanup(); return releaseCapture() }
     const k = Math.min(1, 1920 / v.videoWidth, 1080 / v.videoHeight)
     const even = (n: number) => Math.max(2, Math.round(n * k / 2) * 2)
     const c = Object.assign(document.createElement('canvas'), { width: even(v.videoWidth), height: even(v.videoHeight) })
     const g = c.getContext('2d')!
-    const paint = setInterval(() => g.drawImage(v!, 0, 0, c.width, c.height), 1000 / 30) // timers, not rAF: the window may be hidden
-    g.drawImage(v, 0, 0, c.width, c.height)
-    const [vt] = c.captureStream(30).getVideoTracks()
+    const draw = () => { if (v) g.drawImage(v, 0, 0, c.width, c.height) }
+    paint = setInterval(draw, 1000 / 30) // timers, not rAF: the window may be hidden
+    draw()
+    ;[vt] = c.captureStream(30).getVideoTracks()
     const stream = new MediaStream([vt, ...(type.includes('mp4a') ? src.getAudioTracks() : [])])
     const r = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6_000_000, videoKeyFrameIntervalDuration: 1000 } as MediaRecorderOptions)
     let q = Promise.resolve() // chunks must reach the TV in order
-    r.ondataavailable = (e) => { if (e.data.size) q = q.then(async () => zp.castData(id, new Uint8Array(await e.data.arrayBuffer()))) }
-    rec = { id, stop() { r.state !== 'inactive' && r.stop(); clearInterval(paint); vt.stop(); if (v) v.srcObject = null } }
+    r.ondataavailable = (e) => { if (e.data.size) q = q.then(async () => zp.castData(id, new Uint8Array(await e.data.arrayBuffer()))).catch(() => {}) }
+    r.onerror = () => stopRecord(id)
     r.start(250)
+    rec = { id, stop() { r.state !== 'inactive' && r.stop(); cleanup() } }
   } catch (err) {
-    if (v) v.srcObject = null
+    cleanup()
+    if (rec?.id === id) rec = null
     if (wantRec === id) { wantRec = 0; releaseCapture() }
     throw err
   }
