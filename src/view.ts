@@ -131,13 +131,19 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     say(fails, ms)
   }
   const sayProgress = (text: string, ms?: number) => { if (Date.now() >= failsUntil) say(text, ms) }
+  let picLate = false, picTimer = 0
   function paintVeil() {
     const lockedNow = conn === 'connected' && hostLocked
-    veil.hidden = conn === 'connected' && !hostLocked
-    veil.dataset.spin = (conn === 'connecting' || conn === 'offline') ? '1' : ''
+    // The first picture takes the host a second or two; it may also never come (no permission to record the screen).
+    const noPic = conn === 'connected' && !video.videoWidth
+    clearTimeout(picTimer)
+    if (!noPic) picLate = false
+    else if (!picLate) picTimer = window.setTimeout(() => { picLate = true; paintVeil() }, 8000)
+    veil.hidden = conn === 'connected' && !hostLocked && !noPic
+    veil.dataset.spin = (conn === 'connecting' || conn === 'offline' || noPic && !picLate) ? '1' : ''
     veilMsg.textContent = lockedNow
       ? 'Máy chủ đang ở màn hình khoá. Bản này chưa điều khiển được màn hình khoá — cần mở khoá tại máy.'
-      : connDetail && conn !== 'otp' ? connDetail : { connecting: 'Đang kết nối…', offline: 'Máy chủ không phản hồi — đang thử lại…', connected: '', rejected: 'Bị từ chối', closed: '', otp: 'Chờ mã xác thực 2 lớp…' }[conn]
+      : connDetail && conn !== 'otp' ? connDetail : { connecting: 'Đang kết nối…', offline: 'Máy chủ không phản hồi — đang thử lại…', connected: picLate ? 'Máy chủ chưa gửi hình. Terminal và gửi tệp vẫn dùng được.' : 'Đang lấy hình…', rejected: 'Bị từ chối', closed: '', otp: 'Chờ mã xác thực 2 lớp…' }[conn]
     if (conn === 'otp') {
       $('#otpmsg').textContent = connDetail || 'Mở ứng dụng xác thực (Google Authenticator, …) và nhập mã 6 số của ZeroPort.'
       const input = otpDlg.querySelector('input')!
@@ -260,6 +266,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     place()
   }
   video.addEventListener('resize', layout, sig)
+  video.addEventListener('resize', paintVeil, sig)
   addEventListener('resize', layout, sig)
   layout()
 
@@ -912,6 +919,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     closed = true
     if (activeClose === closeNow) activeClose = null
     clearTimeout(noteTimer)
+    clearTimeout(picTimer)
     clearTimeout(termTimer); termTimer = 0
     releaseAll()
     releaseBtns()
