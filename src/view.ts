@@ -10,7 +10,7 @@ import { I } from './icons'
 const root = document.getElementById('session')!
 const coarse = matchMedia('(pointer: coarse)').matches
 /** No pointer at all: a TV driven by its remote (D-pad), where the toolbar must be reachable by focus. */
-const remoteOnly = matchMedia('(pointer: none)').matches
+const remoteOnly = matchMedia('(pointer: none)').matches || !!(globalThis as any).zpAndroid?.tv?.() // a TV may claim to have a mouse or touch
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const zp = (window as any).zp
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -446,8 +446,10 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     // 229 / isComposing = soft keyboard or IME: that text arrives through the textarea below instead.
     if (e.isComposing || e.keyCode === 229 || e.target === kb && (!e.code || e.keyCode === 231) || panel.open || otpDlg.open || (e.target as HTMLElement).closest?.('dialog')) return
     if (remoteOnly) {
-      // TV remote: D-pad/OK move around the toolbar and menus; the Menu key jumps there from the picture.
-      if ((e.target as HTMLElement).closest?.('#bar, #menu')) return
+      // TV remote: D-pad/OK move around the toolbar and menus; Back (and a Menu key, outside the Android app) jumps there from the
+      // picture, Down returns. On release, or the host would get that release.
+      const on = (e.target as HTMLElement).closest?.('#bar, #menu')
+      if (on) { if (on === bar && !d && e.key === 'ArrowDown') (e.target as HTMLElement).blur(); return }
       if (e.code === 'ContextMenu') { e.preventDefault(); if (d) bar.querySelector<HTMLElement>('button:not([hidden])')?.focus(); return }
     }
     const paste = d && e.code === 'KeyV' && (e.ctrlKey || e.metaKey) && !e.repeat
@@ -458,7 +460,8 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       if (d) gate = gate.then(() => remote.send({ t: 'tx', s }))
       return
     }
-    const code = e.code || (e.key === 'Backspace' ? e.key : '')
+    // The OK button of a TV remote is an Enter without a code.
+    const code = e.code || (/^(Backspace|Enter)$/.test(e.key) ? e.key : '')
     if (!code) return
     e.preventDefault()
     gate = gate.then(() => (paste ? pushClip() : undefined)).then(() => {
