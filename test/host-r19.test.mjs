@@ -57,6 +57,7 @@ class PC {
 
 let cfg = null
 let toHost = () => {}
+const toCtl = []
 let clipReadImpl = async () => ''
 let clipTick = null
 const origSetInterval = globalThis.setInterval
@@ -92,7 +93,7 @@ Object.assign(globalThis, {
   window: { zp }, zp, RTCPeerConnection: PC,
   __signalR19: {
     link: () => ({
-      send() {},
+      send: (e) => { toCtl.push(e) },
       onMsg: (f) => { toHost = f },
     }),
     supa: { rpc() {} },
@@ -251,3 +252,18 @@ test('clipboard poll: a read overtaken by a viewer clip is dropped, too long a t
 })
 
 test.after(() => setTimeout(() => process.exit(), 50)) // host.ts keeps a 6-hourly timer
+
+test('a hello from a wrong clock starts nothing but is told the host time, at most once a second', async () => {
+  pcs = []
+  toCtl.length = 0
+  const sid = h.b64(h.rand(16))
+  await sendToHost(sid, 'hello', { ts: Date.now() - 7 * 3600_000 })
+  await until(() => toCtl.length === 1, 'reply')
+  const env = toCtl[0], body = await h.open(keys.sig, p.hostId, env)
+  assert.deepEqual([env.to, env.t, env.d, body.sid], ['c', 'bye', p.devId, sid])
+  assert.ok(Math.abs(body.now - Date.now()) < 5000)
+  for (let k = 0; k < 20; k++) await sendToHost(sid, 'hello', { ts: Date.now() + 600_000 })
+  await sleep(50)
+  assert.equal(toCtl.length, 1)
+  assert.equal(pcs.length, 0)
+})

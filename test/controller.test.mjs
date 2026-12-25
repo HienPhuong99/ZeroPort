@@ -306,3 +306,28 @@ test('the host coming online while nobody answers: hello again at once, but neve
     restoreTimers()
   }
 })
+
+test('a wrong clock on either side: calls again at once with the host time, but does not spin when that is refused too', async () => {
+  sentEnvs.length = 0; pcs.length = 0
+  installTimers()
+  try {
+    const host = await makeHost()
+    const r = connect(host, { state() {}, stream() {}, ctl() {}, file() {} })
+    const last = async () => { await sleep(20); const h = sentEnvs.filter((e) => e.t === 'hello'); return { n: h.length, ...(await proto.open(host.keys.sig, 'h1', h.at(-1))) } }
+    const bye = async (body) => msgHandler(await proto.seal(host.keys.sig, 'h1', 'd1', 'c', 'bye', body))
+    const now = Date.now() + 7 * 3600_000 // the host's clock
+    let h = await last()
+    await bye({ sid: 'other', now })
+    await bye({ sid: h.sid }) // no time in it
+    assert.equal((await last()).n, 1)
+    await bye({ sid: h.sid, now })
+    h = await last()
+    assert.equal(h.n, 2)
+    assert.ok(Math.abs(h.ts - now) < 5000)
+    await bye({ sid: h.sid, now })
+    assert.equal((await last()).n, 2)
+    r.close()
+  } finally {
+    restoreTimers()
+  }
+})

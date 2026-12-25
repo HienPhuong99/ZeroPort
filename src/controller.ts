@@ -38,6 +38,7 @@ export function connect(host: HostEntry, on: Events): Remote {
   let pendingIce: RTCIceCandidateInit[] = []
   let nonce: { nh: Uint8Array; nc: Uint8Array } | null = null
   let dialedAt = 0
+  let skew = 0 // host clock minus ours, known once the host has refused a hello for its time
 
   const sendFor = async (targetSid: string, t: SigType, body: object) =>
     sig.send(await seal(host.keys.sig, host.hostId, host.devId, 'h', t, { sid: targetSid, ...body }))
@@ -51,7 +52,7 @@ export function connect(host: HostEntry, on: Events): Remote {
     otpSent = false
     dialedAt = Date.now()
     on.state(initialState)
-    void sendFor(sid, 'hello', { ts: Date.now() })
+    void sendFor(sid, 'hello', { ts: Date.now() + skew })
     // No offer (host offline / asleep / signaling down) or no connection: try again with backoff.
     retry = setTimeout(() => dial('offline'), Math.min(4000 + tries++ * 2000, 15_000))
   }
@@ -88,7 +89,10 @@ export function connect(host: HostEntry, on: Events): Remote {
     if (!body || closed || body.sid !== sid) return
     const mySid = sid
     if (env.t === 'offer' && !pc && typeof body.sdp === 'string' && Array.isArray(body.ice)) await answer(body.sdp, body.ice, mySid)
-    else if (env.t === 'ice') pc?.remoteDescription ? await pc.addIceCandidate(body.c).catch(() => {}) : pendingIce.push(body.c)
+    else if (env.t === 'bye' && !pc && Number.isFinite(body.now)) {
+      const off = body.now - Date.now()
+      if (Math.abs(off - skew) > 60_000) { skew = off; dial() } // else: the host refuses its own time, leave it to the backoff
+    } else if (env.t === 'ice') pc?.remoteDescription ? await pc.addIceCandidate(body.c).catch(() => {}) : pendingIce.push(body.c)
   }
 
   async function answer(sdp: string, iceServers: RTCIceServer[], mySid: string) {
@@ -180,7 +184,7 @@ export function connect(host: HostEntry, on: Events): Remote {
     } else if (m.t === 'otp' && otpWait) {
       otpSent = false
       if (m.ok) { otpWait = false; on.state('connected') }
-      else on.state('otp', m.msg ? String(m.msg) : 'Sai mã, thử lại')
+      else on.state('otp', m.msg ? String(m.msg) : Math.abs(skew) > 60_000 ? `Sai mã. Giờ của hai máy lệch nhau khoảng ${Math.round(Math.abs(skew) / 60_000)} phút — máy chủ phải đúng giờ thì mã mới khớp.` : 'Sai mã, thử lại')
     } else if (authed && !otpWait) on.ctl(m)
   }
 
