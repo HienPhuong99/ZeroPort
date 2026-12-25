@@ -25,6 +25,8 @@ interface Events {
   tcp?(ch: RTCDataChannel): void
 }
 
+const DISC_GRACE_MS = 15_000
+
 export function connect(host: HostEntry, on: Events): Remote {
   const sig = link(host.hostId)
   sig.lan(host.devId, host.lan)
@@ -32,27 +34,31 @@ export function connect(host: HostEntry, on: Events): Remote {
   let ctl: RTCDataChannel | null = null, mv: RTCDataChannel | null = null
   let sid = '', closed = false, authed = false, tries = 0, otpWait = false
   let retry: ReturnType<typeof setTimeout> | undefined
+  let discTimer: ReturnType<typeof setTimeout> | undefined
   let pendingIce: RTCIceCandidateInit[] = []
   let nonce: { nh: Uint8Array; nc: Uint8Array } | null = null
   let dialedAt = 0
 
-  const send = async (t: SigType, body: object) => sig.send(await seal(host.keys.sig, host.hostId, host.devId, 'h', t, { sid, ...body }))
+  const sendFor = async (targetSid: string, t: SigType, body: object) =>
+    sig.send(await seal(host.keys.sig, host.hostId, host.devId, 'h', t, { sid: targetSid, ...body }))
 
-  function dial() {
+  function dial(initialState: ConnState = 'connecting') {
     if (closed) return
     teardown()
     sid = b64(rand(16))
     authed = false
     otpWait = false
     dialedAt = Date.now()
-    on.state('connecting')
-    void send('hello', { ts: Date.now() })
+    on.state(initialState)
+    void sendFor(sid, 'hello', { ts: Date.now() })
     // No offer (host offline / asleep / signaling down) or no connection: try again with backoff.
-    retry = setTimeout(() => { on.state('offline'); dial() }, Math.min(4000 + tries++ * 2000, 15_000))
+    retry = setTimeout(() => dial('offline'), Math.min(4000 + tries++ * 2000, 15_000))
   }
 
   function teardown() {
     clearTimeout(retry)
+    clearTimeout(discTimer)
+    discTimer = undefined
     pc?.close()
     pc = ctl = mv = null
     pendingIce = []
@@ -72,50 +78,83 @@ export function connect(host: HostEntry, on: Events): Remote {
   async function onSignal(env: Envelope) {
     if (env?.v !== 1 || env.to !== 'c' || env.d !== host.devId) return
     const body = await open(host.keys.sig, host.hostId, env)
-    if (!body || body.sid !== sid) return
-    if (env.t === 'offer' && !pc && typeof body.sdp === 'string' && Array.isArray(body.ice)) await answer(body.sdp, body.ice)
+    if (!body || closed || body.sid !== sid) return
+    const mySid = sid
+    if (env.t === 'offer' && !pc && typeof body.sdp === 'string' && Array.isArray(body.ice)) await answer(body.sdp, body.ice, mySid)
     else if (env.t === 'ice') pc?.remoteDescription ? await pc.addIceCandidate(body.c).catch(() => {}) : pendingIce.push(body.c)
   }
 
-  async function answer(sdp: string, iceServers: RTCIceServer[]) {
+  async function answer(sdp: string, iceServers: RTCIceServer[], mySid: string) {
     const p = (pc = new RTCPeerConnection({ iceServers }))
-    p.onicecandidate = (e) => { if (e.candidate) void send('ice', { c: e.candidate.toJSON() }) }
+    const stale = () => p !== pc || closed || mySid !== sid
+    p.onicecandidate = (e) => { if (!stale() && e.candidate) void sendFor(mySid, 'ice', { c: e.candidate.toJSON() }) }
     const media = new MediaStream() // the host's tracks arrive without a stream id: collect video + audio into one
     p.ontrack = (e) => {
+      if (stale()) return
       if ('jitterBufferTarget' in e.receiver) (e.receiver as any).jitterBufferTarget = 0 // lowest latency the browser allows
       media.addTrack(e.track)
       on.stream(media)
     }
     p.ondatachannel = ({ channel }) => {
+      if (stale()) return
       if (channel.label === 'mv') mv = channel
       if (channel.label === 'file') on.file(channel)
       if (channel.label === 'tcp') on.tcp?.(channel)
       if (channel.label !== 'ctl') return
       ctl = channel
-      channel.onmessage = (e) => void Promise.resolve().then(() => onCtl(JSON.parse(e.data))).catch(console.error)
+      channel.onmessage = (e) => {
+        if (stale()) return
+        void Promise.resolve().then(() => onCtl(JSON.parse(e.data), p, mySid)).catch(console.error)
+      }
     }
     p.onconnectionstatechange = () => {
-      if (p !== pc || closed) return
+      if (stale()) return
+      clearTimeout(discTimer)
+      discTimer = undefined
       if (p.connectionState === 'failed' || p.connectionState === 'closed') dial()
+      else if (p.connectionState === 'disconnected') discTimer = setTimeout(() => { if (!stale() && p.connectionState === 'disconnected') dial('offline') }, DISC_GRACE_MS)
     }
-    await p.setRemoteDescription({ type: 'offer', sdp })
-    preferCodecs(p, !!host.prefer444)
-    await p.setLocalDescription(await p.createAnswer())
-    await send('answer', { sdp: p.localDescription!.sdp })
-    for (const c of pendingIce.splice(0)) await p.addIceCandidate(c).catch(() => {})
+    try {
+      await p.setRemoteDescription({ type: 'offer', sdp })
+      if (stale()) return void p.close()
+      preferCodecs(p, !!host.prefer444)
+      const ans = await p.createAnswer()
+      if (stale()) return void p.close()
+      await p.setLocalDescription(ans)
+      if (stale()) return void p.close()
+      await sendFor(mySid, 'answer', { sdp: p.localDescription!.sdp })
+      if (stale()) return void p.close()
+      for (const c of pendingIce.splice(0)) {
+        if (stale()) return void p.close()
+        await p.addIceCandidate(c).catch(() => {})
+      }
+    } catch (err) {
+      console.error('answer failed', err)
+      p.close()
+      if (p === pc) { pc = ctl = mv = null; pendingIce = [] }
+    }
   }
 
-  async function onCtl(m: Ctl) {
-    if (!pc || !ctl) return
-    const fpH = () => fingerprint(pc!.remoteDescription!.sdp), fpC = () => fingerprint(pc!.localDescription!.sdp)
+  async function onCtl(m: Ctl, p: RTCPeerConnection, mySid: string) {
+    const stale = () => p !== pc || closed || mySid !== sid || !ctl
+    if (stale()) return
+    const fpH = () => fingerprint(p.remoteDescription!.sdp), fpC = () => fingerprint(p.localDescription!.sdp)
     if (m.t === 'chal' && !authed) {
-      const nh = unb64(String(m.nh)), nc = rand(32)
+      if (!p.remoteDescription || !p.localDescription) return close()
+      let nh: Uint8Array
+      try { nh = unb64(String(m.nh)) } catch { return close() }
       if (nh.length !== 32) return close()
+      const nc = rand(32)
       nonce = { nh, nc }
-      ctl.send(JSON.stringify({ t: 'auth', nc: b64(nc), mac: await authMac(host.keys.auth, 'c2h', nh, nc, fpH(), fpC(), sid) }))
+      const mac = await authMac(host.keys.auth, 'c2h', nh, nc, fpH(), fpC(), mySid)
+      if (stale()) return
+      ctl!.send(JSON.stringify({ t: 'auth', nc: b64(nc), mac }))
     } else if (m.t === 'ok' && !authed) {
+      if (!p.remoteDescription || !p.localDescription) return close()
       const n = nonce
-      if (!n || !(await authVerify(host.keys.auth, String(m.mac), 'h2c', n.nc, n.nh, fpH(), fpC(), sid))) {
+      const valid = !!n && (await authVerify(host.keys.auth, String(m.mac), 'h2c', n.nc, n.nh, fpH(), fpC(), mySid))
+      if (stale()) return
+      if (!valid) {
         close()
         return on.state('rejected', 'Máy chủ không chứng minh được danh tính — có thể bị nghe lén. Đã ngắt.')
       }
@@ -133,7 +172,7 @@ export function connect(host: HostEntry, on: Events): Remote {
   function close() {
     if (closed) return
     closed = true
-    if (sid) void send('bye', {})
+    if (sid) void sendFor(sid, 'bye', {})
     offMsg()
     document.removeEventListener('visibilitychange', wake)
     removeEventListener('online', wake)
