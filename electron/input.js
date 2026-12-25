@@ -45,19 +45,22 @@ function win() {
         // MOUSEEVENTF_ABSOLUTE | VIRTUALDESK: 0..65535 across the whole virtual desktop.
         const vx = metric(76), vy = metric(77), vw = metric(78), vh = metric(79)
         const px = rect.x + clamp01(m.x) * (rect.width - 1), py = rect.y + clamp01(m.y) * (rect.height - 1)
-        mouse(0x1 | 0x8000 | 0x4000, Math.round(((px - vx) * 65535) / (vw - 1)), Math.round(((py - vy) * 65535) / (vh - 1)))
+        mouse(0x1 | 0x8000 | 0x4000, Math.round(((px - vx) * 65535) / Math.max(1, vw - 1)), Math.round(((py - vy) * 65535) / Math.max(1, vh - 1)))
         break
       }
-      case 'mr': mouse(0x1, Math.round(m.dx), Math.round(m.dy)); break
+      case 'mr': mouse(0x1, Math.round(fin(m.dx)), Math.round(fin(m.dy))); break
       case 'mb': if (BTN[m.b]) mouse(BTN[m.b][m.d ? 0 : 1]); break
-      case 'mw':
-        if (m.dy) mouse(0x800, 0, 0, Math.round(-m.dy * 1.2)) // ~100px per notch in browsers, 120 per notch here
-        if (m.dx) mouse(0x1000, 0, 0, Math.round(m.dx * 1.2))
+      case 'mw': {
+        const dy = fin(m.dy), dx = fin(m.dx)
+        if (dy) mouse(0x800, 0, 0, Math.round(-dy * 1.2)) // ~100px per notch in browsers, 120 per notch here
+        if (dx) mouse(0x1000, 0, 0, Math.round(dx * 1.2))
         break
+      }
       case 'k': keys(scan(m.c, !m.d)); break
       case 'tx': {
         const list = []
-        for (let i = 0; i < (m.bs | 0); i++) list.push(...scan('Backspace', false), ...scan('Backspace', true))
+        const bs = Math.min(256, Math.max(0, m.bs | 0))
+        for (let i = 0; i < bs; i++) list.push(...scan('Backspace', false), ...scan('Backspace', true))
         for (const ch of String(m.s ?? '')) {
           if (ch === '\n') { list.push(...scan('Enter', false), ...scan('Enter', true)); continue }
           for (let i = 0; i < ch.length; i++) {
@@ -89,7 +92,10 @@ export function createMacInjector(opts = {}) {
   const release = cf.func('void CFRelease(void* cf)')
   const post = opts.post ?? ((ev) => { if (ev) { postEv(0, ev); release(ev) } }) // 0 = kCGHIDEventTap
 
-  let pos = { x: 0, y: 0 }, flags = 0, held = -1, last = { t: 0, b: -1, n: 0 }
+  let pos = { x: 0, y: 0 }, flags = 0
+  const mods = new Set(), heldBtns = new Set()
+  const lastClick = [{ t: 0, n: 1 }, { t: 0, n: 1 }, { t: 0, n: 1 }]
+  const activeBtn = () => { let b = -1; for (const x of heldBtns) b = x; return b }
   // [down, up, dragged] event types per button index (left, middle, right); CGMouseButton: left 0, right 1, center 2
   const EV = [[1, 2, 6], [25, 26, 27], [3, 4, 7]], CGBTN = [0, 2, 1]
   const mouse = (type, btn, clicks) => {
@@ -109,22 +115,29 @@ export function createMacInjector(opts = {}) {
 
   return (m, rect) => {
     switch (m.t) {
-      case 'mm':
+      case 'mm': {
         pos = { x: rect.x + clamp01(m.x) * (rect.width - 1), y: rect.y + clamp01(m.y) * (rect.height - 1) }
-        mouse(held < 0 ? 5 : EV[held][2], held < 0 ? 0 : CGBTN[held])
+        const h = activeBtn()
+        mouse(h < 0 ? 5 : EV[h][2], h < 0 ? 0 : CGBTN[h])
         break
-      case 'mr':
+      }
+      case 'mr': {
         pos = { x: pos.x + fin(m.dx), y: pos.y + fin(m.dy) }
-        mouse(held < 0 ? 5 : EV[held][2], held < 0 ? 0 : CGBTN[held])
+        const h = activeBtn()
+        mouse(h < 0 ? 5 : EV[h][2], h < 0 ? 0 : CGBTN[h])
         break
+      }
       case 'mb': {
         if (!EV[m.b]) break
+        const lc = lastClick[m.b]
         if (m.d) {
           const now = Date.now()
-          last = { t: now, b: m.b, n: last.b === m.b && now - last.t < 400 ? last.n + 1 : 1 }
-          held = m.b
-        } else if (held === m.b) held = -1
-        mouse(EV[m.b][m.d ? 0 : 1], CGBTN[m.b], last.n)
+          for (let i = 0; i < lastClick.length; i++) if (i !== m.b) lastClick[i].t = 0
+          lc.n = now - lc.t < 400 ? lc.n + 1 : 1
+          lc.t = now
+          heldBtns.add(m.b)
+        } else heldBtns.delete(m.b)
+        mouse(EV[m.b][m.d ? 0 : 1], CGBTN[m.b], lc.n)
         break
       }
       case 'mw': {
@@ -135,12 +148,17 @@ export function createMacInjector(opts = {}) {
       case 'k': {
         const vk = MACVK[m.c]
         if (vk === undefined) break
-        if (MACMOD[m.c]) flags = m.d ? flags | MACMOD[m.c] : flags & ~MACMOD[m.c]
+        if (MACMOD[m.c]) {
+          if (m.d) mods.add(m.c); else mods.delete(m.c)
+          flags = 0
+          for (const c of mods) flags |= MACMOD[c]
+        }
         key(vk, !!m.d)
         break
       }
       case 'tx': {
-        for (let i = 0; i < (m.bs | 0); i++) tap(MACVK.Backspace)
+        const bs = Math.min(256, Math.max(0, m.bs | 0))
+        for (let i = 0; i < bs; i++) tap(MACVK.Backspace)
         for (const ch of String(m.s ?? '')) {
           if (ch === '\n') { tap(MACVK.Enter); continue }
           const units = Uint16Array.from({ length: ch.length }, (_, i) => ch.charCodeAt(i))
