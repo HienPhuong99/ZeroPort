@@ -175,3 +175,31 @@ test('recapture() failing recast after user switches to tv2 does not stop tv2', 
 })
 
 test.after(() => setTimeout(() => process.exit(), 50))
+
+test('a capture that died is tried again until the display is back, and not once nobody watches', async () => {
+  const media = navigator.mediaDevices, good = media.getDisplayMedia, origWarn = console.warn
+  console.warn = () => {}
+  let tries = 0
+  castStartImpl = async (id) => `TV-${id}`
+  const lose = () => { const v = streams.at(-1).getVideoTracks()[0]; v.stop(); v.onended() }
+  try {
+    await h.castTo('tv1')
+    const before = streams.length
+    media.getDisplayMedia = async () => { tries++; throw new Error('no screen') }
+    lose()
+    await sleep(1500)
+    assert.equal(tries, 2) // with and without sound
+    media.getDisplayMedia = good
+    for (let k = 0; k < 60 && streams.length === before; k++) await sleep(100)
+    assert.equal(streams.at(-1).getVideoTracks()[0].readyState, 'live')
+
+    lose()
+    await h.castStop()
+    const after = streams.length
+    await sleep(1500)
+    assert.equal(streams.length, after)
+  } finally {
+    media.getDisplayMedia = good
+    console.warn = origWarn
+  }
+})
