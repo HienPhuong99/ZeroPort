@@ -58,11 +58,12 @@ export function link(hostId: string, announce?: { name: string }): Link {
     onMsg: (fn) => (msgFns.add(fn), () => msgFns.delete(fn)),
     onPresence: (fn) => (presFns.add(fn), fn(l!.online), () => presFns.delete(fn)),
     lan(devId, addrs = []) {
-      const key = lanAllowed ? addrs.slice(0, 8).join() : ''
+      const list = lanAllowed ? addrs.slice(0, 8) : []
+      const key = [devId, ...list].join() // pairing again with the same host keeps its addresses but changes the id
       if (key === lanKey) return
       lanKey = key
       sources.splice(0).forEach((s) => s.close())
-      for (const a of key ? key.split(',') : []) {
+      for (const a of list) {
         const s = new EventSource(`http://${a}/m?d=${encodeURIComponent(devId)}`)
         s.onopen = s.onerror = presence
         s.onmessage = (e) => { try { deliver(JSON.parse(e.data)) } catch {} }

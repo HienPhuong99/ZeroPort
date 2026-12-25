@@ -71,7 +71,8 @@ async function addPairing(text: string) {
   const p = parsePairing(text)
   if (!p) return toast('Mã ghép cặp không hợp lệ')
   if (isHost && p.hostId === hostCfg().hostId) return toast('Đây là mã của chính máy này')
-  await saveHost({ hostId: p.hostId, devId: p.devId, name: 'Máy mới', keys: await deriveKeys(p.secret, p.hostId), added: Date.now(), lan: p.lan })
+  const old = hosts.find((h) => h.hostId === p.hostId) // paired again: keep the name, MAC addresses and codec choice
+  await saveHost({ name: 'Máy mới', ...old, hostId: p.hostId, devId: p.devId, keys: await deriveKeys(p.secret, p.hostId), added: Date.now(), lan: p.lan })
   toast('Đã thêm máy')
   await render()
 }
