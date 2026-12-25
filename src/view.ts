@@ -3,7 +3,7 @@ import { connect, type ConnState, type Remote } from './controller'
 import { download, makeTransfer, openSink } from './files'
 import { makeTunnel } from './tunnel'
 import { listHosts, saveHost, type HostEntry } from './store'
-import { CLIP_MAX, cleanAddrs, type Ctl } from './proto'
+import { CLIP_MAX, cleanAddrs, type Ctl, type Input } from './proto'
 import { link } from './signal'
 import { I } from './icons'
 
@@ -258,11 +258,16 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   addEventListener('resize', layout, sig)
   layout()
 
-  const moveTo = (x: number, y: number) => {
-    cur.x = Math.min(1, Math.max(0, x)); cur.y = Math.min(1, Math.max(0, y))
-    remote.move({ t: 'mm', x: cur.x, y: cur.y })
+  let owed = false // the host may not have the current position: the latest move went out on the lossy channel only
+  const aim = (x: number, y: number) => { cur.x = Math.min(1, Math.max(0, x)); cur.y = Math.min(1, Math.max(0, y)); owed = true }
+  const moveTo = (x: number, y: number) => { aim(x, y); remote.move({ t: 'mm', x: cur.x, y: cur.y }) }
+  /** What happens at the pointer (press, release, wheel): the position goes first on the same reliable channel, or a lost move puts it elsewhere. */
+  const act = (m: Input) => {
+    if (owed && !game) remote.send({ t: 'mm', x: cur.x, y: cur.y })
+    owed = false
+    remote.send(m)
   }
-  const click = (b: 0 | 1 | 2) => { remote.send({ t: 'mb', b, d: 1 }); remote.send({ t: 'mb', b, d: 0 }) }
+  const click = (b: 0 | 1 | 2) => { act({ t: 'mb', b, d: 1 }); act({ t: 'mb', b, d: 0 }) }
 
   // ---- mouse / pen: direct, or relative while the pointer is locked (game mouse) -------------------
   let game = false, acc = { x: 0, y: 0 }, accFrame = 0
@@ -294,13 +299,13 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     const p = norm(e); moveTo(p.x, p.y)
   }, sig)
   const heldBtns = new Set<0 | 1 | 2>()
-  const releaseBtns = () => { for (const b of [...heldBtns]) { heldBtns.delete(b); remote.send({ t: 'mb', b, d: 0 }) } }
+  const releaseBtns = () => { for (const b of [...heldBtns]) { heldBtns.delete(b); act({ t: 'mb', b, d: 0 }) } }
   function mouseBtn(e: PointerEvent, down: boolean) {
     const b = e.button as 0 | 1 | 2, d = down ? 1 : 0
     if (!(b >= 0 && b <= 2) || (!down && !heldBtns.has(b))) return // the latter: already released when the window lost focus
-    if (down && !game) { const p = norm(e); remote.send({ t: 'mm', x: p.x, y: p.y }) } // reliable channel, so the click cannot outrun the move
+    if (!game) { const p = norm(e); aim(p.x, p.y) }
     down ? heldBtns.add(b) : heldBtns.delete(b)
-    remote.send({ t: 'mb', b, d })
+    act({ t: 'mb', b, d })
   }
   stage.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'touch') return touchDown(e)
@@ -313,14 +318,14 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }, sig)
   stage.addEventListener('pointercancel', (e) => {
     if (e.pointerType === 'touch') return touchUp(e, true)
-    if (e.button >= 0 && e.button <= 2 && heldBtns.delete(e.button as 0 | 1 | 2)) remote.send({ t: 'mb', b: e.button as 0 | 1 | 2, d: 0 })
+    if (e.button >= 0 && e.button <= 2 && heldBtns.delete(e.button as 0 | 1 | 2)) act({ t: 'mb', b: e.button as 0 | 1 | 2, d: 0 })
     else releaseBtns()
   }, sig)
   stage.addEventListener('contextmenu', (e) => e.preventDefault(), sig)
   stage.addEventListener('wheel', (e) => {
     e.preventDefault()
     const k = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1
-    remote.send({ t: 'mw', dx: e.deltaX * k, dy: e.deltaY * k })
+    act({ t: 'mw', dx: e.deltaX * k, dy: e.deltaY * k })
   }, { ...sig, passive: false })
 
   // ---- touch: trackpad (default) or direct, pinch-zoom, two-finger scroll --------------------------
@@ -339,7 +344,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     if (pts.size === 1) {
       moved = false
       if (!trackpad) { const p = norm(e); moveTo(p.x, p.y) }
-      if (e.timeStamp - lastTap < 300) { dragging = true; remote.send({ t: 'mb', b: 0, d: 1 }) } // tap-then-hold = drag
+      if (e.timeStamp - lastTap < 300) { dragging = true; act({ t: 'mb', b: 0, d: 1 }) } // tap-then-hold = drag
       else longPress = window.setTimeout(() => { if (!moved && pts.size === 1) { click(2); navigator.vibrate?.(15); moved = true } }, 550)
     } else if (pts.size === 2) two = { ...twoInfo(), mode: '' }
   }
@@ -368,7 +373,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
         // keep the point under the fingers fixed while scaling
         panX = now.cx - ((two.cx - panX) / zoom) * z; panY = now.cy - ((two.cy - panY) / zoom) * z
         zoom = z; place()
-      } else if (two.mode === 'scroll') remote.send({ t: 'mw', dx: (two.cx - now.cx) * 2.5, dy: (two.cy - now.cy) * 2.5 })
+      } else if (two.mode === 'scroll') act({ t: 'mw', dx: (two.cx - now.cx) * 2.5, dy: (two.cy - now.cy) * 2.5 })
       if (two.mode) Object.assign(two, now)
     }
   }, sig)
@@ -379,7 +384,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     clearTimeout(longPress)
     if (pts.size) return
     const quick = e.timeStamp - p.t0 < 300 && !moved && !cancelled && !two?.mode
-    if (dragging) { dragging = false; remote.send({ t: 'mb', b: 0, d: 0 }); if (quick) click(0) } // second tap of a double-tap
+    if (dragging) { dragging = false; act({ t: 'mb', b: 0, d: 0 }); if (quick) click(0) } // second tap of a double-tap
     else if (quick && maxFingers === 1) { click(0); lastTap = e.timeStamp }
     else if (quick && maxFingers === 2) click(2)
     else if (quick && maxFingers === 3) focusKb()

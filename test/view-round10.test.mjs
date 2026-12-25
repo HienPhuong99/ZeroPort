@@ -271,3 +271,19 @@ test('close() cancels pending termTimer and unlistens tcpListen that resolves la
   assert.equal(unlistenCalls.length, 1)
   assert.equal(unlistenCalls[0][1], 2222)
 })
+
+test('presses, releases and scrolling carry the position on the reliable channel, where a lost move cannot misplace them', () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+  const ev = (type, clientX, clientY, more) => els['#stage'].dispatch(type, { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX, clientY, timeStamp: 1000, ...more })
+  const sent = () => lastSent.splice(0).map((m) => (m.t === 'mm' ? `@${m.x},${m.y}` : m.t === 'mb' ? (m.d ? 'down' : 'up') : m.t)).join(' ')
+  lastSent = [] // both channels end up here, so a position seen twice went out on each of them
+  ev('pointerdown', 100, 100); ev('pointermove', 500, 250, { button: -1 }); ev('pointerup', 500, 250)
+  const mouse = sent()
+  ev('pointermove', 200, 100, { button: -1, buttons: 0 }); ev('wheel', 200, 100, { deltaMode: 0, deltaX: 0, deltaY: 100 }); ev('wheel', 200, 100, { deltaMode: 0, deltaX: 0, deltaY: 100 })
+  const wheel = sent()
+  ev('pointerdown', 700, 400, { pointerType: 'touch' }); ev('pointerup', 700, 400, { pointerType: 'touch', timeStamp: 1050 })
+  const touch = sent()
+  barDo('close') // before the checks: an open session keeps the process alive
+  assert.deepEqual([mouse, wheel, touch], ['@0.1,0.2 down @0.5,0.5 @0.5,0.5 up', '@0.2,0.2 @0.2,0.2 mw mw', '@0.7,0.8 @0.7,0.8 down up'])
+})
