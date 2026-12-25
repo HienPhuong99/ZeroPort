@@ -53,9 +53,13 @@ export function toast(msg: string) {
   }, 3300)
 }
 
+let dlgGen = 0
+
 /** In-page replacement for window.prompt, which Electron does not implement. */
 function ask(title: string, value = ''): Promise<string | null> {
   const dlg = document.getElementById('dlg') as HTMLDialogElement
+  if (dlg.open) return Promise.resolve(null)
+  ++dlgGen
   dlg.innerHTML = `<form method="dialog"><strong>${esc(title)}</strong>
     <input type="text" name="v" value="${esc(value)}" style="margin:12px 0" autocomplete="off">
     <div class="row" style="justify-content:flex-end"><button type="button" id="no">Huỷ</button><button class="primary" value="ok">OK</button></div></form>`
@@ -192,9 +196,13 @@ app.addEventListener('click', async (e) => {
 async function showSettings() {
   const zp = (window as any).zp, cfg = hostCfg()
   const dlg = document.getElementById('dlg') as HTMLDialogElement
+  if (dlg.open) return
+  const gen = ++dlgGen
+  const auto = await zp.autostartGet()
+  if (gen !== dlgGen || dlg.open) return
   dlg.innerHTML = `<form method="dialog"><strong>Cài đặt máy này</strong>
     <label>Tên máy<input type="text" name="name" value="${esc(cfg.name)}" autocomplete="off"></label>
-    <label class="check"><input type="checkbox" name="auto" ${(await zp.autostartGet()) ? 'checked' : ''}> Tự chạy khi đăng nhập (ẩn ở khay hệ thống)</label>
+    <label class="check"><input type="checkbox" name="auto" ${auto ? 'checked' : ''}> Tự chạy khi đăng nhập (ẩn ở khay hệ thống)</label>
     <label class="check"><input type="checkbox" name="lock" ${cfg.lockOnEnd ? 'checked' : ''}> Khoá máy khi người cuối cùng ngắt kết nối</label>
     <div class="row" style="align-items:center;justify-content:space-between;margin:12px 0">
       <span class="sub">Xác thực 2 lớp (TOTP): <b>${cfg.totp ? 'Đang bật' : 'Đang tắt'}</b></span>
@@ -208,7 +216,9 @@ async function showSettings() {
   dlg.querySelector<HTMLElement>('#totp')!.onclick = async () => {
     if (cfg.totp) {
       if (!confirm('Tắt xác thực 2 lớp khi kết nối tới máy này?')) return
-      await totpDisable(); toast('Đã tắt xác thực 2 lớp'); dlg.close('')
+      await totpDisable()
+      toast(saveFailed() ? 'Đã tắt xác thực 2 lớp — đang tự thử lưu lại xuống đĩa' : 'Đã tắt xác thực 2 lớp')
+      dlg.close('')
     } else {
       dlg.close('')
       showTotp()
@@ -221,19 +231,22 @@ async function showSettings() {
     try {
       await updateSettings(f.name.value.trim(), f.ice.value, f.lock.checked)
       await zp.autostartSet(f.auto.checked)
-      toast('Đã lưu')
+      toast(saveFailed() ? 'Đã áp dụng — đang tự thử lưu lại xuống đĩa' : 'Đã lưu')
     } catch (err: any) { toast(`Không lưu được: ${err?.message ?? err}`) }
   }, { once: true })
 }
 
 async function showTvs() {
   const dlg = document.getElementById('dlg') as HTMLDialogElement
+  if (dlg.open) return
+  const gen = ++dlgGen
   dlg.innerHTML = `<form method="dialog"><strong>Chiếu lên TV</strong><div class="sub" id="tvs" style="margin:12px 0">Đang tìm Smart TV (DLNA) trong mạng…</div>
     <div class="row" style="justify-content:flex-end"><button>Đóng</button></div></form>`
   dlg.showModal()
   const list = await findTvs().catch(() => [])
+  if (gen !== dlgGen || !dlg.open) return
   const box = dlg.querySelector('#tvs')
-  if (!box || !dlg.open) return
+  if (!box) return
   box.innerHTML = list.length
     ? list.map((t) => `<button type="button" class="witem" data-tv="${esc(t.id)}" style="width:100%;margin-bottom:6px">${esc(t.name)}</button>`).join('')
     : 'Không thấy TV nào. TV phải bật, cùng mạng với máy này, và bật chia sẻ/DLNA (Samsung: “Smart View”/“Chia sẻ nội dung”, LG: “Chia sẻ màn hình”/“DLNA”). Windows sẽ hỏi tường lửa lần đầu — chọn Cho phép.'
@@ -245,6 +258,7 @@ async function showTvs() {
 }
 
 function showTotp() {
+  ++dlgGen
   const { secret, uri } = totpBegin()
   const qr = qrcode(0, 'M')
   qr.addData(uri)
@@ -261,13 +275,16 @@ function showTotp() {
   dlg.querySelector<HTMLFormElement>('#tf')!.onsubmit = async (e) => {
     e.preventDefault()
     const code = dlg.querySelector<HTMLInputElement>('input')!.value.trim()
-    if (await totpEnable(secret, code)) { toast('Đã bật xác thực 2 lớp'); dlg.close() }
-    else toast('Mã chưa đúng — kiểm tra lại đồng hồ hoặc nhập mã mới')
+    if (await totpEnable(secret, code)) {
+      toast(saveFailed() ? 'Đã bật xác thực 2 lớp — đang tự thử lưu lại xuống đĩa' : 'Đã bật xác thực 2 lớp')
+      dlg.close()
+    } else toast('Mã chưa đúng — kiểm tra lại đồng hồ hoặc nhập mã mới')
   }
-  dlg.showModal()
+  if (!dlg.open) dlg.showModal()
 }
 
 function showPairing(p: { code: string; link: string }) {
+  ++dlgGen
   const dlg = document.getElementById('dlg') as HTMLDialogElement
   const qr = qrcode(0, 'M')
   qr.addData(p.link)
@@ -280,7 +297,7 @@ function showPairing(p: { code: string; link: string }) {
     <div class="row" style="justify-content:flex-end"><button id="copy">Sao chép mã</button><button class="primary" id="done">Xong</button></div>`
   dlg.querySelector<HTMLElement>('#copy')!.onclick = () => navigator.clipboard.writeText(p.code).then(() => toast('Đã sao chép'))
   dlg.querySelector<HTMLElement>('#done')!.onclick = () => dlg.close()
-  dlg.showModal()
+  if (!dlg.open) dlg.showModal()
 }
 
 async function boot() {
