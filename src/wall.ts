@@ -1,5 +1,5 @@
 // Video wall (P2): live view-only grid of multiple hosts simultaneously. Clicking any tile opens full control.
-import { connect, type Remote } from './controller'
+import { connect, type ConnState, type Remote } from './controller'
 import type { HostEntry } from './store'
 
 const root = document.getElementById('wall')!
@@ -30,18 +30,27 @@ export function openWall(hosts: HostEntry[], onPick: (h: HostEntry) => void, onC
     const stat = tile.querySelector('.wstat')!
     const dot = tile.querySelector('.dot')!
     let r: Remote | null = null
+    let conn: ConnState = 'connecting', detail = '', locked = false
+    const paint = () => {
+      const lockedNow = conn === 'connected' && locked
+      stat.textContent = lockedNow ? 'Màn hình khoá' : detail || { connecting: 'Đang kết nối…', connected: 'Trực tuyến', offline: 'Ngoại tuyến', rejected: 'Bị từ chối', closed: 'Đã đóng', otp: 'Cần mã 2FA — bấm để mở' }[conn]
+      dot.className = `dot ${conn === 'connected' && !locked ? 'on' : conn === 'connecting' ? 'wait' : ''}`
+    }
     r = connect(h, {
-      state(s, detail) {
-        stat.textContent = detail || { connecting: 'Đang kết nối…', connected: 'Trực tuyến', offline: 'Ngoại tuyến', rejected: 'Bị từ chối', closed: 'Đã đóng', otp: 'Cần mã 2FA — bấm để mở' }[s]
-        dot.className = `dot ${s === 'connected' ? 'on' : s === 'connecting' ? 'wait' : ''}`
+      state(s, d) {
+        conn = s; detail = d ?? ''
+        if (s !== 'connected') locked = false
+        paint()
         if (s === 'connected') queueMicrotask(() => r?.send({ t: 'quality', kbps: 1200, fps: 15, scale: 2, smooth: true }))
       },
       stream(ms) { if (video.srcObject !== ms) video.srcObject = ms; void video.play().catch(() => {}) },
       file() {},
-      ctl() {},
+      ctl(m) {
+        if (m.t === 'state' && typeof m.locked === 'boolean') { locked = m.locked; paint() }
+      },
     })
     tile.onclick = () => { teardown(); onPick(h) }
-    tile.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') tile.click() } // TV remote / keyboard
+    tile.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tile.click() } } // TV remote / keyboard
     return r
   })
 

@@ -35,9 +35,11 @@ export async function latest(force = false) {
   return cache
 }
 
+const canInstallExe = (exe) => !!exe && /^[0-9a-f]{64}$/.test(exe.sha256) && /^https:\/\//i.test(String(exe.url))
+
 export async function check(current, packaged) {
   const l = await latest()
-  return { current, latest: l.latest, available: newer(l.latest, current), auto: process.platform === 'win32' && packaged && !!l.exe }
+  return { current, latest: l.latest, available: newer(l.latest, current), auto: process.platform === 'win32' && packaged && canInstallExe(l.exe) }
 }
 
 export async function downloadWithIdleTimeout(url, idleMs = IDLE_TIMEOUT) {
