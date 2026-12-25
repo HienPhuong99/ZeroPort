@@ -202,3 +202,37 @@ test('ctl closing while authMac is awaiting does not throw', async () => {
     r.close()
   }
 })
+
+test('a 2FA prompt whose session has ended asks again at once and says why', async () => {
+  const last = (t) => sentEnvs.filter((e) => e.t === t).at(-1)
+  sentEnvs.length = 0
+  pcs.length = 0
+  const host = await makeHost()
+  const states = []
+  const r = connect(host, { state: (...s) => states.push(s), stream() {}, ctl() {}, file() {} })
+  const prompt = async () => {
+    await sleep(20)
+    const { sid } = await proto.open(host.keys.sig, host.hostId, last('hello'))
+    msgHandler(await proto.seal(host.keys.sig, host.hostId, host.devId, 'c', 'offer', { sid, sdp: FP('aa'), ice: [] }))
+    await sleep(20)
+    return completeAuth(host, pcs.at(-1), sid, { otp: true })
+  }
+  try {
+    let ctl = await prompt()
+    assert.deepEqual(states.at(-1), ['otp', undefined])
+    ctl.readyState = 'closed'
+    ctl.onclose() // the prompt was left open too long: nothing happens until the user sends a code
+    assert.equal(states.at(-1)[0], 'otp')
+    r.otp('123456')
+    assert.equal(states.at(-1)[0], 'offline', 'a code sent on a dead session must not be dropped silently')
+    ctl = await prompt()
+    assert.match(states.at(-1)[1], /đóng lượt nhập trước/)
+    r.otp('000000')
+    ctl.readyState = 'closed'
+    ctl.onclose() // fifth wrong code
+    await prompt()
+    assert.match(states.at(-1)[1], /đóng lượt nhập trước/)
+  } finally {
+    r.close()
+  }
+})
