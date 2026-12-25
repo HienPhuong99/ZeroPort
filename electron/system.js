@@ -217,24 +217,32 @@ window.clr=()=>{S.length=0;g.clearRect(0,0,innerWidth,innerHeight)};
 
 export async function annotate(msg, bounds) {
   if (msg?.close) { if (annoWin && !annoWin.isDestroyed()) annoWin.destroy(); annoWin = annoReady = null; return }
-  if (msg?.clear) { if (annoWin && !annoWin.isDestroyed()) await annoWin.webContents.executeJavaScript('window.clr?.()').catch(() => {}); return }
+  if (msg?.clear) {
+    const win = annoWin, ready = annoReady
+    await ready
+    if (win && annoWin === win && !win.isDestroyed()) await win.webContents.executeJavaScript('window.clr?.()').catch(() => {})
+    return
+  }
   const pts = Array.isArray(msg?.pts) ? msg.pts.slice(0, 128).filter((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])).map(([x, y]) => [Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))]) : []
   if (pts.length < 2) return
   const color = ANNO_COLORS.has(msg.color) ? msg.color : '#ef4444'
   if (!annoWin || annoWin.isDestroyed()) {
-    annoWin = new BrowserWindow({
+    const win = (annoWin = new BrowserWindow({
       ...bounds, frame: false, transparent: true, show: false, focusable: false, skipTaskbar: true,
       resizable: false, movable: false, hasShadow: false, enableLargerThanScreen: true,
       webPreferences: { contextIsolation: true, sandbox: true },
-    })
+    }))
     // Deliberately captured: viewers see the strokes in the video, screenshots and recordings like the person at the machine does.
-    annoWin.setIgnoreMouseEvents(true)
-    annoWin.setAlwaysOnTop(true, 'screen-saver')
-    if (mac) annoWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-    annoReady = annoWin.loadURL(ANNO_HTML).then(() => { if (annoWin && !annoWin.isDestroyed()) { annoWin.showInactive(); annoWin.setBounds(bounds) } })
+    win.setIgnoreMouseEvents(true)
+    win.setAlwaysOnTop(true, 'screen-saver')
+    if (mac) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    annoReady = win.loadURL(ANNO_HTML).then(() => {
+      if (annoWin === win && !win.isDestroyed()) { win.showInactive(); win.setBounds(bounds) }
+    }).catch(() => {})
   }
-  await annoReady
-  if (annoWin && !annoWin.isDestroyed()) await annoWin.webContents.executeJavaScript(`window.draw(${JSON.stringify(pts)},${JSON.stringify(color)})`).catch(() => {})
+  const win = annoWin, ready = annoReady
+  await ready
+  if (annoWin === win && !win.isDestroyed()) await win.webContents.executeJavaScript(`window.draw(${JSON.stringify(pts)},${JSON.stringify(color)})`).catch(() => {})
 }
 
 // ---- TCP port forwarding (P2, strictly loopback 127.0.0.1) ------------------------------------
@@ -297,7 +305,7 @@ export async function tcpListen(sid, localPort, remotePort, emit) {
   })
   await new Promise((res, rej) => {
     server.once('error', rej)
-    server.listen(localPort, '127.0.0.1', () => { server.removeListener('error', rej); res() })
+    server.listen(localPort, '127.0.0.1', () => { server.removeListener('error', rej); server.on('error', () => {}); res() })
   })
   tcpServers.set(skey, { server, sid, localPort, remotePort })
   return { localPort, remotePort }
