@@ -1,11 +1,12 @@
 // Electron main process: window + tray, screen-capture source selection, input injection, encrypted config.
 // The renderer (src/) does all networking and WebRTC; this process only does what a web page cannot.
 import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, session, desktopCapturer, screen, safeStorage, powerSaveBlocker, powerMonitor, clipboard, dialog, Notification } from 'electron'
-import { readFile, writeFile, rename, mkdir, open, unlink, stat } from 'node:fs/promises'
+import { readFile, mkdir, open, unlink, stat } from 'node:fs/promises'
 import { join, dirname, basename, parse } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
 import { inject } from './input.js'
+import { writeAtomic } from './atomic.js'
 import * as sys from './system.js'
 import * as upd from './update.js'
 import * as lan from './lan.js'
@@ -43,7 +44,12 @@ function start() {
   if (dev) win.loadURL(baseUrl)
   else win.loadFile(join(dir, '../dist/index.html'))
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide() } })
-  win.webContents.on('render-process-gone', () => { sys.privacy(false); sys.termCloseAll(); void sys.annotate({ close: true }); sys.tcpCloseAll() })
+  win.webContents.on('render-process-gone', () => {
+    void cast.stop(); sys.privacy(false); sys.termCloseAll(); void sys.annotate({ close: true }); sys.tcpCloseAll()
+    setSessions(0)
+    // All networking lives in the page: without it this machine is unreachable until someone walks up to it.
+    if (!quitting) setTimeout(() => { if (!quitting && !win.isDestroyed()) win.reload() }, 2000)
+  })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (!url.startsWith(baseUrl + '#c=') || !/^[A-Za-z0-9_-]{16,32}$/.test(url.slice((baseUrl + '#c=').length))) return { action: 'deny' }
     return {
@@ -89,7 +95,11 @@ function start() {
   void lan.start((env) => win?.webContents.send('lan', env), cast.serve)
   powerSaveBlocker.start('prevent-app-suspension') // a sleeping host is an unreachable host
   screen.on('display-metrics-changed', () => { rect = null })
-  screen.on('display-removed', () => { rect = null })
+  screen.on('display-removed', (_e, d) => {
+    rect = null
+    // Capture and mouse must fall back to the same screen.
+    if (String(d.id) === selected) selected = String(screen.getPrimaryDisplay().id)
+  })
   // The lock screen lives on a desktop this process cannot capture or control; tell viewers why the picture froze.
   powerMonitor.on('lock-screen', () => win.webContents.send('locked', true))
   powerMonitor.on('unlock-screen', () => win.webContents.send('locked', false))
@@ -110,13 +120,13 @@ ipcMain.on('input', (e, m) => {
   try { inject(m, shareRect()) } catch (err) { console.error('inject failed', err) }
 })
 
-ipcMain.on('sessions', (e, n) => {
-  if (!mine(e)) return
+ipcMain.on('sessions', (e, n) => { if (mine(e)) setSessions(n) })
+function setSessions(n) {
   tray?.setToolTip(n ? `ZeroPort — đang được điều khiển (${n})` : 'ZeroPort')
   // Capture returns black frames once the display sleeps, so keep it on while someone is connected.
   if (n && awake < 0) awake = powerSaveBlocker.start('prevent-display-sleep')
   if (!n && awake >= 0) { powerSaveBlocker.stop(awake); awake = -1 }
-})
+}
 
 ipcMain.handle('hostname', () => os.hostname())
 
@@ -150,9 +160,7 @@ ipcMain.handle('cfg:get', async (e) => {
 
 ipcMain.handle('cfg:set', async (e, cfg) => {
   if (!mine(e)) return
-  const tmp = cfgFile() + '.tmp'
-  await writeFile(tmp, await enc(JSON.stringify(cfg)))
-  await rename(tmp, cfgFile()) // atomic: a crash mid-write cannot corrupt the pairings
+  await writeAtomic(cfgFile(), () => enc(JSON.stringify(cfg))) // a broken file would lose every pairing
 })
 
 // ---- clipboard --------------------------------------------------------------------------------

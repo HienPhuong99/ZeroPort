@@ -1,7 +1,7 @@
 // Unit tests for src/files.ts: chunked transfer round-trip and overflow protection.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { download, makeTransfer, openSink } from '../src/files.ts'
+import { download, drained, makeTransfer, openSink } from '../src/files.ts'
 
 function mockPair() {
   const mk = () => ({ readyState: 'open', bufferedAmount: 0, bufferedAmountLowThreshold: 0, binaryType: 'arraybuffer', onmessage: null, send: () => {}, addEventListener: () => {} })
@@ -59,6 +59,22 @@ test('makeTransfer discards a half-received file when the channel closes', async
   onClose()
   await done
   assert.equal(closedOk, false)
+})
+
+test('drained does not wait on a channel that is already closed', async () => {
+  const ch = { readyState: 'closed', bufferedAmount: 64 << 20, addEventListener() {}, removeEventListener() {} }
+  assert.equal(await Promise.race([drained(ch).then(() => 'done'), new Promise((r) => setTimeout(r, 200, 'stuck'))]), 'done')
+})
+
+test('a broken header is not blamed on the previous file', async () => {
+  const [txCh, rxCh] = mockPair()
+  const name = await new Promise((res) => {
+    makeTransfer(rxCh, async () => ({ write: async () => {}, close: async () => {} }), () => {}, res)
+    txCh.send(JSON.stringify({ name: 'ok.mkv', size: 1 }))
+    txCh.send(new Uint8Array(1).buffer)
+    txCh.send('{not json')
+  })
+  assert.equal(name, '')
 })
 
 test('openSink and download stream through zpAndroid when present', async () => {

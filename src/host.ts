@@ -33,7 +33,14 @@ interface Session {
   tcpCh?: RTCDataChannel
   tunnel?: ReturnType<typeof makeTunnel>
   log?: LogEntry
+  /** Candidates that arrived before the answer. */
+  ice: RTCIceCandidateInit[]
+  /** Admitted while TOTP was on, i.e. with a code (now or within the grace period). */
+  otpOk?: boolean
+  q: Quality
 }
+/** One viewer's picture settings; it outlives a display switch. */
+interface Quality { kbps?: number; fps?: number; scale?: number; smooth?: boolean }
 
 const zp = (window as any).zp
 export const isHost = !!zp
@@ -152,6 +159,7 @@ export async function revoke(devId: string) {
 export async function updateSettings(name: string, ice: string, lockOnEnd: boolean) {
   const servers = ice.trim() ? JSON.parse(ice) : undefined
   if (servers && !(Array.isArray(servers) && servers.every((x) => x && x.urls))) throw new Error('ICE servers phải là mảng JSON các { urls, username?, credential? }')
+  new RTCPeerConnection({ iceServers: servers }).close() // throws on what WebRTC refuses: saved, it would lock every device out
   cfg.name = name || cfg.name
   cfg.iceServers = servers
   cfg.lockOnEnd = lockOnEnd
@@ -197,8 +205,11 @@ async function onSignal(env: Envelope) {
   }
   const s = sessions.get(body.sid)
   if (!s || s.dev.devId !== dev.devId) return
-  if (env.t === 'answer') await s.pc.setRemoteDescription({ type: 'answer', sdp: body.sdp })
-  else if (env.t === 'ice') await s.pc.addIceCandidate(body.c).catch(() => {})
+  const addIce = (c: RTCIceCandidateInit) => s.pc.addIceCandidate(c).catch(() => {})
+  if (env.t === 'answer') {
+    await s.pc.setRemoteDescription({ type: 'answer', sdp: body.sdp })
+    for (const c of s.ice.splice(0)) await addIce(c)
+  } else if (env.t === 'ice') s.pc.remoteDescription ? await addIce(body.c) : s.ice.push(body.c)
   else if (env.t === 'bye') end(s)
 }
 
@@ -213,7 +224,7 @@ async function startSession(dev: Device, keys: Keys, sid: string) {
   // Media lines are negotiated up front with no track; tracks are attached only after auth succeeds.
   const video = pc.addTransceiver('video', { direction: 'sendonly' }).sender
   const audio = pc.addTransceiver('audio', { direction: 'sendonly' }).sender
-  const s: Session = { sid, dev, keys, pc, ctl, nh: rand(32), authed: false, held: new Set(), video, audio, tcpCh }
+  const s: Session = { sid, dev, keys, pc, ctl, nh: rand(32), authed: false, held: new Set(), video, audio, tcpCh, ice: [], q: {} }
   sessions.set(sid, s)
 
   pc.onicecandidate = (e) => { if (e.candidate) void send('ice', { c: e.candidate.toJSON() }) }
@@ -243,7 +254,7 @@ function end(s: Session) {
   }
   if (s.term) zp.termClose(s.sid)
   if (s.tunnel) zp.tcpCloseAll(s.sid)
-  if (s.authed && cfg.totp) otpGrace.set(s.dev.devId, Date.now() + OTP_GRACE_MS)
+  if (s.otpOk && cfg.totp) otpGrace.set(s.dev.devId, Date.now() + OTP_GRACE_MS)
   if (s.log && !authed().some((o) => o.log === s.log)) { s.log.to = Date.now(); void save() }
   s.pc.close()
   releaseCapture()
@@ -310,11 +321,12 @@ async function checkOtp(s: Session, file: RTCDataChannel, code: string) {
 /** Fully authenticated: from here on what the controller sends reaches the machine (files, input, clipboard). */
 async function admit(s: Session, file: RTCDataChannel) {
   s.authed = true
+  s.otpOk = !!cfg.totp
   s.dev.seen = Date.now()
   logStart(s)
   s.files = makeTransfer(file, openSink, (dir, name, done, size) => {
     if (done >= size || done % (1 << 20) < 16 * 1024) tell(s, { t: 'xfer', dir: dir === 'up' ? 'down' : 'up', name, done, size })
-  })
+  }, (name, err) => tell(s, { t: 'note', s: `Máy chủ không lưu được “${name}”: ${err?.message ?? err}`, ms: 10_000 }))
   if (s.tcpCh) s.tunnel = makeTunnel(s.tcpCh, {
     onOpen: (id, port) => zp.tcpHostOpen(s.sid, id, port),
     onData: (id, bytes) => zp.tcpHostSend(s.sid, id, bytes),
@@ -355,16 +367,19 @@ const handlers: Record<string, (s: Session, m: Ctl) => unknown> = {
     await recapture()
     tellAll({ t: 'state', ...(await zp.displays()) })
   },
-  quality: (s, m) => tune(s.video, { kbps: num(m.kbps, 200, 50_000), fps: num(m.fps, 5, 120), scale: num(m.scale, 1, 4), smooth: !!m.smooth }),
+  quality: (s, m) => {
+    s.q = { kbps: num(m.kbps, 200, 50_000), fps: num(m.fps, 5, 120), scale: num(m.scale, 1, 4), smooth: !!m.smooth }
+    return tune(s.video, s.q)
+  },
   clip(_s, m) {
     clipLast = String(m.s ?? '').slice(0, CLIP_MAX)
     zp.clipWrite(clipLast)
   },
   /** The viewer asks for files: a native picker opens on this screen, which the viewer operates remotely. */
   async pull(s) {
-    for (const f of await zp.filePick()) {
-      await s.files!.send(f.name, f.size, (o, n) => zp.fileRead(f.id, o, n)).finally(() => zp.fileDone(f.id))
-    }
+    const files = await zp.filePick()
+    try { for (const f of files) await s.files!.send(f.name, f.size, (o, n) => zp.fileRead(f.id, o, n)) }
+    finally { for (const f of files) void zp.fileDone(f.id) } // also the ones never sent because the viewer left
   },
   /** lock | logoff | restart | shutdown — the controller asks for confirmation before sending. */
   async power(s, m) {
@@ -426,9 +441,28 @@ async function grab() {
   }).catch(() => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60 } } })) // no system audio available
 }
 
+const stopAll = (c: MediaStream | null) => c?.getTracks().forEach((t) => t.stop())
+
+let grabbing: Promise<MediaStream> | null = null
+/** Starts a new capture as the shared one. Callers that overlap get the same one: a second would never be stopped. */
+const grabShared = () => (grabbing ??= grab().then((c) => {
+  // The display was unplugged or its driver restarted: move the viewers to a new capture. Delayed, so one that keeps dying cannot spin.
+  c.getVideoTracks()[0].onended = () => setTimeout(() => {
+    if (sessions.size || tv) void recapture().then(async () => tellAll({ t: 'state', ...(await zp.displays()) })).catch(console.warn)
+  }, 1000)
+  return (capture = c)
+}).finally(() => { grabbing = null }))
+
+/** The shared capture, started if there is none or if it died. After awaiting it, a caller nobody needs any more calls releaseCapture. */
+async function acquire() {
+  if (capture?.getVideoTracks()[0].readyState === 'live') return capture
+  stopAll(capture)
+  return grabShared()
+}
+
 function releaseCapture() {
-  if (sessions.size || tv || !capture) return
-  capture.getTracks().forEach((t) => t.stop())
+  if (sessions.size || tv || wantRec || !capture) return
+  stopAll(capture)
   capture = null
 }
 
@@ -437,7 +471,7 @@ function releaseCapture() {
 export const findTvs = (): Promise<{ id: string; name: string }[]> => zp.tvFind()
 
 export async function castTo(id: string) {
-  capture ??= await grab() // before the TV asks for the stream
+  await acquire() // before the TV asks for the stream
   const name: string = await zp.castStart(id).catch((e: unknown) => { releaseCapture(); throw e })
   tv = { id, name }
   onChange()
@@ -471,13 +505,13 @@ async function record(id: number) {
   wantRec = id
   rec?.stop()
   rec = null
-  capture ??= await grab()
-  if (wantRec !== id) return
+  const src = await acquire()
+  if (wantRec !== id) return releaseCapture()
   const type = TV_TYPES.find((t) => MediaRecorder.isTypeSupported(t))
   if (!type) throw new Error('Máy này không ghi được H.264/MP4 để chiếu lên TV')
   const v = document.createElement('video')
   v.muted = true
-  v.srcObject = new MediaStream(capture.getVideoTracks())
+  v.srcObject = new MediaStream(src.getVideoTracks())
   await v.play()
   if (wantRec !== id) return void (v.srcObject = null)
   const k = Math.min(1, 1920 / v.videoWidth, 1080 / v.videoHeight)
@@ -487,7 +521,7 @@ async function record(id: number) {
   const paint = setInterval(() => g.drawImage(v, 0, 0, c.width, c.height), 1000 / 30) // timers, not rAF: the window may be hidden
   g.drawImage(v, 0, 0, c.width, c.height)
   const [vt] = c.captureStream(30).getVideoTracks()
-  const stream = new MediaStream([vt, ...(type.includes('mp4a') ? capture.getAudioTracks() : [])])
+  const stream = new MediaStream([vt, ...(type.includes('mp4a') ? src.getAudioTracks() : [])])
   const r = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6_000_000, videoKeyFrameIntervalDuration: 1000 } as MediaRecorderOptions)
   let q = Promise.resolve() // chunks must reach the TV in order
   r.ondataavailable = (e) => { if (e.data.size) q = q.then(async () => zp.castData(id, new Uint8Array(await e.data.arrayBuffer()))) }
@@ -496,32 +530,35 @@ async function record(id: number) {
 }
 
 function stopRecord(id: number) {
-  if (wantRec === id) wantRec = 0
-  if (rec?.id !== id) return
-  rec.stop()
-  rec = null
+  if (rec?.id === id) { rec.stop(); rec = null }
+  if (wantRec !== id) return
+  wantRec = 0
+  releaseCapture() // the TV hung up before the cast was under way and nobody is watching
 }
 
 async function attachMedia(s: Session) {
-  capture ??= await grab()
-  const [vt] = capture.getVideoTracks(), [at] = capture.getAudioTracks()
+  const src = await acquire()
+  if (!sessions.has(s.sid)) return releaseCapture() // left while the capture was starting
+  const [vt] = src.getVideoTracks(), [at] = src.getAudioTracks()
   vt.contentHint = 'detail'
   await s.video.replaceTrack(vt)
   if (at && at.readyState === 'live') await s.audio.replaceTrack(at)
-  await tune(s.video, {})
+  await tune(s.video, s.q)
 }
 
 async function recapture() {
+  await grabbing?.catch(() => {}) // one already starting may still show the previous display
   const old = capture
-  capture = await grab()
+  if ((await grabShared()) === old) return
   for (const s of authed()) await attachMedia(s)
-  old?.getTracks().forEach((t) => t.stop())
+  stopAll(old)
+  releaseCapture() // everybody may have left meanwhile
   // A recording cannot switch tracks mid-stream: hand the TV a fresh stream of the new display.
   if (tv) await castTo(tv.id).catch((e) => { console.warn('recast', e); void castStop() })
 }
 
 /** Bitrate/fps/sharpness of one viewer's stream. `smooth` favours frame rate over resolution. */
-async function tune(sender: RTCRtpSender, q: { kbps?: number; fps?: number; scale?: number; smooth?: boolean }) {
+async function tune(sender: RTCRtpSender, q: Quality) {
   const p = sender.getParameters()
   if (!p.encodings?.length) return
   p.degradationPreference = q.smooth ? 'maintain-framerate' : 'maintain-resolution'
