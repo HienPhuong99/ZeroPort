@@ -2,7 +2,7 @@
 // The renderer (src/) does all networking and WebRTC; this process only does what a web page cannot.
 import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, session, desktopCapturer, screen, safeStorage, powerSaveBlocker, powerMonitor, clipboard, dialog, Notification } from 'electron'
 import { existsSync } from 'node:fs'
-import { readFile, mkdir, open, unlink } from 'node:fs/promises'
+import { readFile, mkdir, open, unlink, rename } from 'node:fs/promises'
 import { join, dirname, basename, parse } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
@@ -205,23 +205,26 @@ ipcMain.handle('cfg:get', async (e) => {
   // A file that exists but cannot be read must fail loudly: returning null would mint a new identity and drop every pairing.
   // Exception on Windows: legacy safeStorage `v10` files can be permanently orphaned if `Local State` was never flushed
   // before exit (missing at boot, or recreated only after `host.bin` was written on a subsequent launch).
+  let decrypted = false
   try {
     const raw = await dec(buf)
+    decrypted = true
     const parsed = JSON.parse(raw)
     if (process.platform === 'win32' && !isZp1(buf)) {
       await writeAtomic(cfgFile(), () => enc(raw)).catch(() => {})
     }
     return parsed
   } catch (err) {
-    if (process.platform === 'win32' && isV10(buf)) {
+    if (!decrypted && process.platform === 'win32' && isV10(buf)) {
       let orphaned = !hadLocalState
       if (!orphaned) {
         const [hs, ls] = await Promise.all([fileStat(cfgFile()), fileStat(localStateFile())]).catch(() => [null, null])
         if (hs && ls && ls.birthtimeMs - hs.mtimeMs > 1000) orphaned = true
       }
       if (orphaned) {
-        console.warn('host.bin orphaned without matching Local State; resetting')
-        await unlink(cfgFile()).catch(() => {})
+        const path = cfgFile()
+        console.warn('host.bin orphaned without matching Local State; moving aside to host.bin.orphaned')
+        await rename(path, `${path}.orphaned`).catch(() => unlink(path).catch(() => {}))
         return null
       }
     }
