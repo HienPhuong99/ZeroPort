@@ -138,6 +138,11 @@ try {
   await pair(host, ctl)
   await ctl.until(`document.querySelector('#add input').value === ''`, 'pairing saved')
   assert.equal(await ctl(`document.querySelector('[data-host] .name').textContent`), 'Named PC')
+  await host(`window.before = 1; location.href = 'https://example.invalid/'`) // the page may reload itself (startup error screen) but go nowhere else
+  await sleep(500)
+  assert.equal(await host('window.before'), 1)
+  await host('location.reload()').catch(() => {})
+  await host.until(`window.before === undefined && !!document.querySelector('#add input')`, 'page reloaded by itself', 10_000)
   await ctl(`location.hash = '#p=nonsense'`) // a link opened in a page that is already loaded
   await ctl.until(`location.hash === ''`, 'link taken from the address', 5000)
   await host(fill('#add input', 'half a code')) // the host's page redraws when the viewer connects
