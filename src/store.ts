@@ -14,11 +14,21 @@ const db = new Promise<IDBDatabase>((res, rej) => {
   r.onerror = () => rej(r.error)
 })
 
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const req = fn((await db).transaction('hosts', mode).objectStore('hosts'))
-  return new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error) })
-}
+const done = <T>(req: IDBRequest<T>) => new Promise<T>((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error) })
+const store = async (mode: IDBTransactionMode) => (await db).transaction('hosts', mode).objectStore('hosts')
 
-export const listHosts = () => tx<HostEntry[]>('readonly', (s) => s.getAll())
-export const saveHost = (h: HostEntry) => tx('readwrite', (s) => s.put(h))
-export const removeHost = (hostId: string) => tx('readwrite', (s) => s.delete(hostId))
+export const listHosts = async (): Promise<HostEntry[]> => done((await store('readonly')).getAll())
+/**
+ * With `only`, just those fields are written, and nothing if the host was removed: a session or a list row holds a copy
+ * that may be older than a rename or a new pairing.
+ */
+export async function saveHost(h: HostEntry, ...only: (keyof HostEntry)[]) {
+  const s = await store('readwrite')
+  if (only.length) {
+    const cur = await done<HostEntry | undefined>(s.get(h.hostId))
+    if (!cur) return
+    h = { ...cur, ...Object.fromEntries(only.map((k) => [k, h[k]])) }
+  }
+  await done(s.put(h))
+}
+export const removeHost = async (hostId: string) => done((await store('readwrite')).delete(hostId))

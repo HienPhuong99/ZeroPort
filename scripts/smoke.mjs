@@ -107,6 +107,7 @@ try {
   await ctl(click('[data-act=rename]'))
   await ctl.until(`!!document.querySelector('#dlg input')`, 'rename dialog')
   await ctl(`${fill('#dlg input', 'Named PC')}; ${click('#dlg button.primary')}`)
+  await ctl.until(`document.querySelector('[data-host] .name')?.textContent === 'Named PC'`, 'renamed') // the last redraw before pairing: the next one is the pairing's
   await host(`window.confirm = () => true; ${click('[data-act=revoke]')}`)
   await host.until(`!document.querySelector('[data-act=revoke]')`, 'device revoked')
   await pair(host, ctl)
