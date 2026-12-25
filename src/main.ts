@@ -79,8 +79,11 @@ async function addPairing(text: string) {
   // Paired again: keep the name, MAC addresses and codec choice. Read from the store: `hosts` may miss a rename just made.
   const old = (await listHosts()).find((h) => h.hostId === p.hostId)
   await saveHost({ name: 'Máy mới', ...old, hostId: p.hostId, devId: p.devId, keys, added: Date.now(), lan: p.lan })
+  void navigator.storage?.persist?.().catch(() => {}) // or the browser may drop the keys when it runs short of space
   toast('Đã thêm máy')
   await render()
+  const box = app.querySelector<HTMLInputElement>('#add input')
+  if (box) box.value = '' // render() keeps what is in it
 }
 
 let renderGen = 0
@@ -94,6 +97,9 @@ async function render() {
   const busy = isHost ? activeSessions() : []
   const upd = isHost ? updateInfo() : null
   const tv = isHost ? castInfo() : null
+  // A device connecting redraws the page: keep the code being typed and an opened history.
+  const box = app.querySelector<HTMLInputElement>('#add input'), typed = box?.value, focused = box && document.activeElement === box
+  const from = box?.selectionStart ?? null, to = box?.selectionEnd ?? null, logOpen = app.querySelector('details')?.open
   app.innerHTML = `
     <header class="top">
       <h1>${LOGO}ZeroPort</h1>
@@ -134,8 +140,11 @@ async function render() {
             <div class="sub">${d.seen ? `Kết nối gần nhất: ${new Date(d.seen).toLocaleString('vi-VN')}` : 'Chưa kết nối lần nào'}</div></div>
           <button class="danger" data-act="revoke">Thu hồi</button>
         </div>`).join('')}
-      ${cfg.log?.length ? `<details class="card" style="display:block"><summary>Lịch sử kết nối (${cfg.log.length})</summary>${cfg.log.map(logLine).join('')}</details>` : ''}` : ''}
+      ${cfg.log?.length ? `<details class="card" style="display:block" ${logOpen ? 'open' : ''}><summary>Lịch sử kết nối (${cfg.log.length})</summary>${cfg.log.map(logLine).join('')}</details>` : ''}` : ''}
 `
+  const input = app.querySelector<HTMLInputElement>('#add input')
+  if (input && typed) input.value = typed
+  if (input && focused) { input.focus(); input.setSelectionRange(from, to) }
   for (const h of hosts) {
     const l = link(h.hostId)
     l.lan(h.devId, h.lan)
@@ -306,7 +315,12 @@ async function boot() {
   await render()
   app.classList.add('boot-in')
   app.addEventListener('animationend', () => app.classList.remove('boot-in'), { once: true })
-  // Pairing links carry the secret in the fragment: consume it, then scrub it from the address bar and history.
+  window.onhashchange = () => void openLink() // opened in a tab that already shows ZeroPort: the page does not load again
+  await openLink()
+}
+
+/** Pairing links carry the secret in the fragment: consume it, then scrub it from the address bar and history. */
+async function openLink() {
   if (location.hash.startsWith('#p=')) {
     const text = location.hash
     history.replaceState(null, '', location.pathname + location.search)

@@ -138,8 +138,13 @@ try {
   await pair(host, ctl)
   await ctl.until(`document.querySelector('#add input').value === ''`, 'pairing saved')
   assert.equal(await ctl(`document.querySelector('[data-host] .name').textContent`), 'Named PC')
+  await ctl(`location.hash = '#p=nonsense'`) // a link opened in a page that is already loaded
+  await ctl.until(`location.hash === ''`, 'link taken from the address', 5000)
+  await host(fill('#add input', 'half a code')) // the host's page redraws when the viewer connects
   await ctl(click('[data-act=connect]'))
   await ctl.until(PICTURE, 'picture after pairing again')
+  await host.until(`!!document.querySelector('details')?.textContent.includes('đang kết nối')`, 'host shows the connection', 5000)
+  assert.equal(await host(`document.querySelector('#add input').value`), 'half a code')
   step('revoked and paired again: picture, name kept')
   console.log('smoke: ok')
 } catch (e) {
