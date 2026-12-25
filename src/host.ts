@@ -568,8 +568,24 @@ export async function castTo(id: string) {
   }
   if (gen !== castGen) { releaseCapture(); return }
   tv = { id, name }
+  watchTv()
   onChange()
   tellAll({ t: 'tvs', tv })
+}
+
+let tvTimer: ReturnType<typeof setTimeout> | undefined
+/**
+ * A TV that is switched off, or stopped with its own remote, only closes the stream. It may also be probing and come
+ * back: with no stream for 30 s the cast is over, or the screen would be captured for nobody.
+ */
+function watchTv() {
+  const gen = castGen
+  clearTimeout(tvTimer)
+  tvTimer = setTimeout(() => {
+    if (gen !== castGen || !tv || wantRec) return
+    tellAll({ t: 'note', s: `${tv.name} đã ngừng nhận hình — đã dừng chiếu`, ms: 8000 })
+    void castStop().catch(() => {})
+  }, 30_000)
 }
 
 export async function castStop() {
@@ -651,6 +667,7 @@ function stopRecord(id: number) {
   if (rec?.id === id) { rec.stop(); rec = null }
   if (wantRec !== id) return
   wantRec = 0
+  if (tv) watchTv()
   releaseCapture() // the TV hung up before the cast was under way and nobody is watching
 }
 

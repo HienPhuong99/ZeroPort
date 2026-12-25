@@ -58,7 +58,7 @@ class PC {
 
 let cfg = null
 let toHost = () => {}
-let castStarts = []
+let castStarts = [], castEvent = () => {}
 const zp = new Proxy({
   platform: 'win32',
   cfgGet: async () => cfg,
@@ -72,6 +72,7 @@ const zp = new Proxy({
   clipRead: async () => '',
   castStart: async (id) => { castStarts.push(id); return `TV-${id}` },
   castStop: async () => {},
+  onCast: (f) => { castEvent = f },
 }, { get: (o, k) => o[k] ?? (() => {}) })
 
 Object.assign(globalThis, {
@@ -143,6 +144,36 @@ test('recapture() isolates one viewer failing attachMedia(), stops old capture, 
     await v2.bye()
   } finally {
     console.warn = origWarn
+  }
+})
+
+test('a TV that stays away for 30 s ends the cast; one that streams or comes back does not', async () => {
+  const real = globalThis.setTimeout
+  let gone = null
+  globalThis.setTimeout = (f, ms, ...a) => (ms === 30_000 ? ((gone = f), 0) : real(f, ms, ...a))
+  try {
+    await h.castTo('bedroom-tv')
+    const cap = streams.at(-1)
+    castEvent('begin', 7) // streaming
+    gone()
+    assert.equal(h.castInfo()?.id, 'bedroom-tv')
+    gone = null
+    castEvent('end', 7) // the TV hung up
+    assert.equal(typeof gone, 'function')
+    assert.equal(h.castInfo()?.id, 'bedroom-tv', 'it may come back')
+    gone()
+    assert.equal(h.castInfo(), null)
+    assert.ok(cap.getTracks().every((t) => t.readyState === 'ended'), 'the screen is still captured')
+
+    await h.castTo('bedroom-tv')
+    const old = gone
+    await h.castStop()
+    await h.castTo('living-tv')
+    old() // belongs to the cast before
+    assert.equal(h.castInfo()?.id, 'living-tv')
+    await h.castStop()
+  } finally {
+    globalThis.setTimeout = real
   }
 })
 
