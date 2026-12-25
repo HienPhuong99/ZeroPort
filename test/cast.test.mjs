@@ -45,10 +45,10 @@ test('find, cast, serve only the live token, stop', async () => {
     assert.deepEqual(rec.ended, [1])
 
     // stop() while start() is still talking to the TV: start backs out and the TV ends up stopped, not playing
-    const racing = cast.start(me.id, port, rec)
+    const racing = assert.rejects(cast.start(me.id, port, rec), /Đã huỷ/) // watched from the start: it may fail before stop() is done
     await new Promise((r) => setImmediate(r)) // start() is now waiting on the TV
     await cast.stop()
-    await assert.rejects(racing, /Đã huỷ/)
+    await racing
     assert.equal(cast.casting(), null)
     assert.equal(tv.actions.at(-1), 'Stop')
   } finally {
