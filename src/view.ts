@@ -97,6 +97,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   let conn: ConnState = 'connecting', connDetail = '', hostLocked = false
   let files: ReturnType<typeof makeTransfer> | null = null
   let clipLast = '', clipRemote = ''
+  let clipLocal = '', clipOwed = false // what this device's clipboard held when last seen; the host's newer text could not be written yet
   let privacyOn = false, platform = ''
   let update: { current: string; latest: string; available: boolean; auto: boolean } | null = null
   const tcpSid = crypto.randomUUID(), tunnels = new Map<number, number>()
@@ -194,7 +195,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
         }
       } else if (m.t === 'clip') {
         clipLast = clipRemote = String(m.s)
-        navigator.clipboard?.writeText(clipRemote).catch(() => {}) // needs focus (and a tap on iOS): "Lấy clipboard" is the manual path
+        void takeClip()
       } else if (m.t === 'xfer' && m.dir === 'up' && m.done >= m.size) say(`✓ ${m.name} đã tới máy chủ (Downloads/ZeroPort)`)
       else if (m.t === 'note') say(String(m.s), typeof m.ms === 'number' ? Math.min(30_000, Math.max(1000, m.ms)) : 4000)
       else if (m.t === 'sysinfo') showInfo(m)
@@ -376,9 +377,19 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
 
   // ---- clipboard ----------------------------------------------------------------------------------
   // Automatic where the browser allows it (desktop app, Chrome); iOS only reads/writes inside a tap, hence the menu items.
+  /** Needs focus (and a tap on iOS, where "Lấy clipboard" is the manual path): what fails is made up for on the next focus. */
+  const takeClip = async () => {
+    clipOwed = true
+    const s = clipRemote
+    await navigator.clipboard?.writeText(s).then(() => { clipLocal = s; clipOwed = s !== clipRemote }, () => {})
+  }
   async function pushClip(loud = false) {
     try {
       const t = await navigator.clipboard.readText()
+      // Nothing was copied here since the host's text came in: ours is the older one and must not overwrite it.
+      if (clipOwed && !loud && (!clipLocal || t === clipLocal)) return await takeClip()
+      clipLocal = t
+      clipOwed = false
       if (t.length > CLIP_MAX) return say('Clipboard quá lớn để đồng bộ')
       if (t && t !== clipLast) { clipLast = t; remote.send({ t: 'clip', s: t }) }
       if (loud) say('Đã gửi clipboard tới máy chủ')
@@ -757,7 +768,10 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     else if (b.dataset.m === 'send') pick.click()
     else if (b.dataset.m === 'pull') { remote.send({ t: 'pull' }); say('Hộp chọn tệp đang mở trên máy chủ — chọn tệp ở đó') }
     else if (b.dataset.m === 'clipUp') void pushClip(true)
-    else if (b.dataset.m === 'clipDown') navigator.clipboard.writeText(clipRemote).then(() => say(clipRemote ? 'Đã chép clipboard của máy chủ' : 'Máy chủ chưa chép gì'), () => say('Trình duyệt không cho ghi clipboard'))
+    else if (b.dataset.m === 'clipDown') {
+      if (!clipRemote) return say('Máy chủ chưa chép gì')
+      void navigator.clipboard.writeText(clipRemote).then(() => { clipLocal = clipRemote; clipOwed = false; say('Đã chép clipboard của máy chủ') }, () => say('Trình duyệt không cho ghi clipboard'))
+    }
     else if (b.dataset.m === 'shot') screenshot()
     else if (b.dataset.m === 'rec') toggleRec()
     else if (b.dataset.m === 'privacy') remote.send({ t: 'privacy', on: !privacyOn })

@@ -212,6 +212,24 @@ test('buttons pressed while another is held reach the host, which the browser re
   barDo('close')
 })
 
+test('text the host copied while this window was in the background is not overwritten by the older local text', async () => {
+  reset()
+  let local = 'A', focused = true
+  const must = () => { if (!focused) throw new Error('Document is not focused') }
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { readText: async () => { must(); return local }, writeText: async (t) => { must(); local = t } } })
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+  const focus = async (on) => { focused = on; dispatchWin(on ? 'focus' : 'blur'); await flush(10) }
+  const sent = () => lastSent.filter((m) => m.t === 'clip').map((m) => m.s)
+  await focus(true)
+  assert.deepEqual(sent(), ['A'])
+  await focus(false); lastConnectOn.ctl({ t: 'clip', s: 'B' }); await flush(10); await focus(true)
+  assert.deepEqual([local, sent()], ['B', ['A']])
+  await focus(false); lastConnectOn.ctl({ t: 'clip', s: 'C' }); await flush(10); local = 'D'; await focus(true) // copied here meanwhile
+  assert.deepEqual([local, sent()], ['D', ['A', 'D']])
+  barDo('close')
+  delete globalThis.navigator.clipboard
+})
+
 test('pinch-zoom when two.dist is 0 does not produce NaN in video.style.transform', () => {
   reset()
   openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
