@@ -1,7 +1,7 @@
 // Host engine. Runs only inside the Electron app (needs the `zp` preload bridge).
 // Flow and threat model: docs/PLAN.md §2.
 import { link, supa, type Link } from './signal'
-import { makeTransfer, openSink } from './files'
+import { drained, makeTransfer, openSink } from './files'
 import { makeTunnel } from './tunnel'
 import { base32, otpauthUri, verifyTotp } from './totp'
 import {
@@ -30,6 +30,8 @@ interface Session {
   /** Device key verified, waiting for the TOTP code. */
   otp?: { tries: number }
   term?: boolean
+  /** Shell output (and exit code) not sent yet; see termFlush. */
+  termOut?: string; termExit?: { exit: unknown }; termBusy?: boolean
   tcpCh?: RTCDataChannel
   tunnel?: ReturnType<typeof makeTunnel>
   log?: LogEntry
@@ -71,6 +73,22 @@ export const activeSessions = () => authed().map((s) => s.dev.name)
 const tell = (s: Session, m: Ctl) => { if (s.ctl.readyState === 'open') s.ctl.send(JSON.stringify(m)) }
 const tellAll = (m: Ctl) => authed().forEach((s) => tell(s, m))
 
+/** What the viewer's terminal shows at most (termOut in view.ts): of a flood (dir /s) only the end is worth sending. */
+const TERM_KEEP = 100_000
+/** Sends shell output as fast as the link takes it, so that a flood does not queue ahead of everything else on `ctl`. */
+async function termFlush(s: Session) {
+  if (s.termBusy) return
+  s.termBusy = true
+  s.ctl.bufferedAmountLowThreshold = 64 << 10
+  while (s.termOut && s.ctl.readyState === 'open') {
+    if (s.ctl.bufferedAmount > 256 << 10) { await drained(s.ctl); continue }
+    tell(s, { t: 'term', s: s.termOut.slice(0, 16_000) }) // one message must stay well under 256 KB
+    s.termOut = s.termOut.slice(16_000)
+  }
+  if (s.termExit) { tell(s, { t: 'term', ...s.termExit }); s.termExit = undefined }
+  s.termBusy = false
+}
+
 /** Sender-side numbers for troubleshooting (and scripts/e2e.mjs). */
 export async function hostStats() {
   const out: object[] = []
@@ -98,12 +116,9 @@ export async function startHost(changed: () => void) {
   zp.onTerm((sid: string, kind: string, data: unknown) => {
     const s = sessions.get(sid)
     if (!s?.authed) return
-    if (kind === 'exit') { s.term = false; return tell(s, { t: 'term', exit: data }) }
-    // ponytail: a flood of output (dir /s) is dropped rather than paused once 4 MB is queued; pause the pipe if that matters.
-    if (s.ctl.bufferedAmount > 4 << 20) return
-    // One data-channel message must stay well under 256 KB.
-    const text = String(data)
-    for (let i = 0; i < text.length; i += 16_000) tell(s, { t: 'term', s: text.slice(i, i + 16_000) })
+    if (kind === 'exit') { s.term = false; s.termExit = { exit: data } }
+    else s.termOut = ((s.termOut ?? '') + String(data)).slice(-TERM_KEEP)
+    void termFlush(s)
   })
   zp.onTcpHost((sid: string, kind: string, id: number, data: unknown) => {
     const s = sessions.get(sid)
@@ -416,7 +431,7 @@ const handlers: Record<string, (s: Session, m: Ctl) => unknown> = {
     tellAll({ t: 'state', ...privacy })
   },
   async term(s, m) {
-    if (m.open) { s.term = true; await zp.termOpen(s.sid) } // flag first: input sent right behind `open` must not be dropped
+    if (m.open) { s.term = true; s.termOut = ''; await zp.termOpen(s.sid) } // flag first: input sent right behind `open` must not be dropped
     else if (m.close) { zp.termClose(s.sid); s.term = false }
     else if (s.term && typeof m.s === 'string') zp.termWrite(s.sid, m.s.slice(0, 64_000))
   },

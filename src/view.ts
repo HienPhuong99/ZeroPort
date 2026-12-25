@@ -541,12 +541,19 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     inp.focus()
     remote.send({ t: 'term', open: true })
   }
+  // Drawn at most every 50 ms: laying out 100 000 characters for each message of a flood froze the page for seconds.
+  let termNew = '', termTimer = 0
   function termOut(m: Ctl) {
-    const pre = panel.querySelector<HTMLElement>('#term-out')
-    if (!pre) return
-    if (m.s) pre.textContent = (pre.textContent + String(m.s)).slice(-100_000)
-    if ('exit' in m) pre.textContent += `\n[Tiến trình đã thoát: ${m.exit}]\n`
-    pre.scrollTop = pre.scrollHeight
+    termNew = (termNew + (m.s ?? '') + ('exit' in m ? `\n[Tiến trình đã thoát: ${m.exit}]\n` : '')).slice(-100_000)
+    termTimer ||= window.setTimeout(() => {
+      termTimer = 0
+      const pre = panel.querySelector<HTMLElement>('#term-out')
+      if (pre) {
+        pre.textContent = (pre.textContent + termNew).slice(-100_000)
+        pre.scrollTop = pre.scrollHeight
+      }
+      termNew = ''
+    }, 50)
   }
 
   async function showWol() {

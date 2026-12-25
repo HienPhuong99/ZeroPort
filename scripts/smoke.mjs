@@ -71,8 +71,8 @@ async function pair(host, ctl) {
 }
 
 async function terminal(ctl, word) {
-  await ctl(`${fill('#term-in input', process.platform === 'win32' ? `echo ${word}-%OS%` : `echo ${word}-$((40+2))`)}; document.querySelector('#term-in').requestSubmit()`)
-  await ctl.until(`document.querySelector('#term-out').textContent.includes('${word}-${process.platform === 'win32' ? 'Windows_NT' : '42'}')`, `terminal: ${word}`, 10_000)
+  await ctl(`${fill('#term-in input', process.platform === 'win32' ? `echo tiếng-${word}-%OS%` : `echo tiếng-${word}-$((40+2))`)}; document.querySelector('#term-in').requestSubmit()`)
+  await ctl.until(`document.querySelector('#term-out').textContent.includes('tiếng-${word}-${process.platform === 'win32' ? 'Windows_NT' : '42'}')`, `terminal: ${word}`, 10_000)
 }
 
 /** 8 MB through the forwarded port and back from an echo server behind the host: every byte, in order. */
