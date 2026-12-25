@@ -144,6 +144,10 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       conn = s; connDetail = detail ?? ''; paintVeil()
       // Every (re)connection is a new session on the host and starts at its default quality.
       if (s === 'connected' && qName) remote.send({ t: 'quality', ...QUALITY[qName] })
+      if (s === 'connected' && termActive) { // the old shell ended with the old connection
+        termOut({ t: 'term', s: '\n[Đã nối lại — shell mới]\n' })
+        remote.send({ t: 'term', open: true })
+      }
     },
     stream(s) { if (video.srcObject !== s) video.srcObject = s; void video.play().catch(() => {}) },
     file(ch) {
@@ -400,9 +404,11 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   const focusKb = () => { kb.focus(); kb.setSelectionRange(kb.value.length, kb.value.length) }
   kb.addEventListener('input', () => {
     const v = kb.value
+    // Whole characters, not UTF-16 units: one Backspace on the host removes a whole emoji.
+    const a = [...last], b = [...v]
     let i = 0
-    while (i < last.length && i < v.length && last[i] === v[i]) i++
-    const bs = last.length - i, s = v.slice(i)
+    while (i < a.length && i < b.length && a[i] === b[i]) i++
+    const bs = a.length - i, s = b.slice(i).join('')
     if (sticky.size && s.length === 1 && /[a-z0-9]/i.test(s)) { // Ctrl/Alt + letter must be a real key, not text
       combo([/\d/.test(s) ? `Digit${s}` : `Key${s.toUpperCase()}`]); releaseAll()
     } else if (bs || s) remote.send({ t: 'tx', s, bs })
@@ -435,7 +441,10 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     try {
       r = new MediaRecorder(video.srcObject as MediaStream)
       r.ondataavailable = (e) => parts.push(e.data)
-      r.onstop = () => void download(new Blob(parts, { type: r.mimeType }), `zeroport-${stamp()}.${r.mimeType.includes('mp4') ? 'mp4' : 'webm'}`).then(() => say('Đã lưu bản ghi'), () => say('Lưu bản ghi thất bại'))
+      r.onstop = () => {
+        if (rec === r) rec = null // ended by itself: the connection dropped
+        void download(new Blob(parts, { type: r.mimeType }), `zeroport-${stamp()}.${r.mimeType.includes('mp4') ? 'mp4' : 'webm'}`).then(() => say('Đã lưu bản ghi'), () => say('Lưu bản ghi thất bại'))
+      }
       r.start(1000)
     } catch {
       rec = null

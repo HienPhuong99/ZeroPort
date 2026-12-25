@@ -239,3 +239,49 @@ test('file transfer failure surfaces a notice and stays silent after close', () 
   assert.equal(els['#note'].hidden, true)
   assert.equal(els['#note'].textContent, '')
 })
+
+const menuDo = (m) => els['#menu'].dispatch('click', { target: { closest: () => ({ dataset: { m } }) } })
+const barDo = (a) => els['#bar'].dispatch('click', { target: { closest: () => ({ dataset: { a } }) } })
+
+test('soft keyboard: an emoji is one character to delete, never half of one', (t) => {
+  reset()
+  t.after(() => barDo('close')) // an open session keeps a timer running
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+  const kb = els['#kb'], pad = kb.value
+  const type = (text) => { lastSent = []; kb.value = pad + text; kb.dispatch('input'); return lastSent }
+  assert.deepEqual(type('😀'), [{ t: 'tx', s: '😀', bs: 0 }])
+  assert.deepEqual(type('😁'), [{ t: 'tx', s: '😁', bs: 1 }]) // both start with the same UTF-16 unit
+  assert.deepEqual(type(''), [{ t: 'tx', s: '', bs: 1 }])
+  assert.deepEqual(type('viê'), [{ t: 'tx', s: 'viê', bs: 0 }])
+  assert.deepEqual(type('việt'), [{ t: 'tx', s: 'ệt', bs: 1 }])
+})
+
+test('after a reconnect the open terminal gets a new shell', (t) => {
+  reset()
+  t.after(() => barDo('close')) // an open session keeps a timer running
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+  const opens = () => lastSent.filter((m) => m.t === 'term' && m.open).length
+  lastConnectOn.state('connected')
+  assert.equal(opens(), 0)
+  menuDo('term')
+  assert.equal(opens(), 1)
+  lastConnectOn.state('offline')
+  lastConnectOn.state('connected') // the host closed the old shell with the old session
+  assert.equal(opens(), 2)
+})
+
+test('a recording that ended with the connection is not shown as still running', (t) => {
+  reset()
+  t.after(() => barDo('close')) // an open session keeps a timer running
+  const before = globalThis.MediaRecorder
+  let r
+  globalThis.MediaRecorder = class { constructor() { r = this; this.state = 'recording'; this.mimeType = 'video/webm' } start() {} stop() {} }
+  try {
+    openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+    els.video.srcObject = {}
+    menuDo('rec')
+    r.state = 'inactive'; r.onstop() // the browser stops it when the tracks end
+    barDo('more')
+    assert.doesNotMatch(els['#menu'].innerHTML, /Dừng ghi/)
+  } finally { globalThis.MediaRecorder = before }
+})
