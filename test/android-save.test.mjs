@@ -182,15 +182,20 @@ public class Driver {
       dir.delete();
     }
 
-    // 7. sanitizeName edge cases & length cap
+    // 7. sanitizeName edge cases & UTF-8 byte limit (Vietnamese + emoji)
     check(SaveSinkRegistry.sanitizeName("").equals("file"), "empty");
     check(SaveSinkRegistry.sanitizeName("..").equals("file"), "dotdot");
     check(SaveSinkRegistry.sanitizeName("a/b:c.txt").equals("a_b_c.txt"), "bad chars");
-    StringBuilder sb = new StringBuilder();
-    for (int i = 0; i < 250; i++) sb.append('x');
-    sb.append(".mp4");
-    String longName = SaveSinkRegistry.sanitizeName(sb.toString());
-    check(longName.length() == 200 && longName.endsWith(".mp4"), "long cap keeps ext");
+    StringBuilder vn = new StringBuilder();
+    for (int i = 0; i < 195; i++) vn.append('\\u1ec7');
+    vn.append(".pdf");
+    String vnOut = SaveSinkRegistry.sanitizeName(vn.toString());
+    check(vnOut.endsWith(".pdf") && vnOut.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 240, "vn utf8 cap");
+    StringBuilder em = new StringBuilder();
+    for (int i = 0; i < 100; i++) em.append("\\ud83d\\ude00");
+    em.append(".mp4");
+    String emOut = SaveSinkRegistry.sanitizeName(em.toString());
+    check(emOut.endsWith(".mp4") && emOut.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 240 && !Character.isHighSurrogate(emOut.charAt(emOut.length() - 5)), "emoji utf8 cap no split");
 
     System.out.println("JAVA8_SAVE_SINK_ALL_OK");
   }

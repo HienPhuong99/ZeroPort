@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
@@ -150,16 +151,27 @@ public class SaveSinkRegistryTest {
     }
 
     @Test
-    public void sanitizeNameHandlesEdgeCasesAndLongNames() {
+    public void sanitizeNameHandlesEdgeCasesAndUtf8ByteLimit() {
         assertEquals("file", SaveSinkRegistry.sanitizeName(""));
         assertEquals("file", SaveSinkRegistry.sanitizeName(".."));
         assertEquals("file", SaveSinkRegistry.sanitizeName("."));
         assertEquals("a_b_c.txt", SaveSinkRegistry.sanitizeName("a/b:c.txt"));
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 250; i++) sb.append('x');
-        sb.append(".mp4");
-        String out = SaveSinkRegistry.sanitizeName(sb.toString());
-        assertEquals(200, out.length());
-        assertTrue(out.endsWith(".mp4"));
+
+        // 195 Vietnamese 'ệ' (3 UTF-8 bytes each) + ".pdf" = 589 bytes -> must fit within 240 UTF-8 bytes.
+        StringBuilder vn = new StringBuilder();
+        for (int i = 0; i < 195; i++) vn.append('ệ');
+        vn.append(".pdf");
+        String vnOut = SaveSinkRegistry.sanitizeName(vn.toString());
+        assertTrue(vnOut.endsWith(".pdf"));
+        assertTrue(vnOut.getBytes(StandardCharsets.UTF_8).length <= 240);
+
+        // Long emoji name must never split a UTF-16 surrogate pair.
+        StringBuilder em = new StringBuilder();
+        for (int i = 0; i < 100; i++) em.append("😀");
+        em.append(".mp4");
+        String emOut = SaveSinkRegistry.sanitizeName(em.toString());
+        assertTrue(emOut.endsWith(".mp4"));
+        assertTrue(emOut.getBytes(StandardCharsets.UTF_8).length <= 240);
+        assertFalse(Character.isHighSurrogate(emOut.charAt(emOut.length() - 5)));
     }
 }

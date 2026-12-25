@@ -3,6 +3,7 @@ package io.github.hienphuong99.zeroport;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,7 +24,8 @@ final class SaveSinkRegistry {
         Entry create(String cleanName, String mime) throws Exception;
     }
 
-    private static final int MAX_NAME_LEN = 200;
+    // Android ext4/f2fs limits file names to 255 UTF-8 bytes; reserve room for " (9999)" uniqueness suffix.
+    private static final int MAX_NAME_BYTES = 240;
 
     private static final class Sink {
         final OutputStream out;
@@ -138,18 +140,45 @@ final class SaveSinkRegistry {
         if (clean.isEmpty() || ".".equals(clean) || "..".equals(clean)) {
             return "file";
         }
-        if (clean.length() <= MAX_NAME_LEN) {
+        if (utf8Len(clean) <= MAX_NAME_BYTES) {
             return clean;
         }
         int dot = clean.lastIndexOf('.');
-        if (dot > 0 && clean.length() - dot < 32) {
-            String ext = clean.substring(dot);
-            int stemLimit = MAX_NAME_LEN - ext.length();
-            if (stemLimit > 0) {
-                return clean.substring(0, stemLimit) + ext;
+        String stem = clean;
+        String ext = "";
+        if (dot > 0) {
+            String candExt = clean.substring(dot);
+            if (utf8Len(candExt) < 32) {
+                stem = clean.substring(0, dot);
+                ext = candExt;
             }
         }
-        return clean.substring(0, MAX_NAME_LEN);
+        int stemBudget = MAX_NAME_BYTES - utf8Len(ext);
+        String truncated = truncateUtf8(stem, stemBudget);
+        if (truncated.isEmpty()) {
+            return ext.isEmpty() ? "file" : ("file" + ext);
+        }
+        return truncated + ext;
+    }
+
+    private static int utf8Len(String s) {
+        return s.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private static String truncateUtf8(String s, int maxBytes) {
+        int bytes = 0;
+        int i = 0;
+        while (i < s.length()) {
+            int cp = s.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            int cpBytes = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes + cpBytes > maxBytes) {
+                break;
+            }
+            bytes += cpBytes;
+            i += charCount;
+        }
+        return s.substring(0, i);
     }
 
     static File createUniqueFile(File dir, String name) throws IOException {
