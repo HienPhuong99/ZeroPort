@@ -86,40 +86,79 @@ const makeHost = async () => ({
   keys: await proto.deriveKeys(proto.b64(proto.rand(32)), 'h1'),
 })
 
-test('ctl.onclose reconnects immediately with a new sid, and does not re-dial after local close()', async () => {
+async function completeAuth(host, pc, sid, { otp = false } = {}) {
+  const ctl = pc.openChannel('ctl')
+  const nh = proto.rand(32)
+  ctl.onmessage({ data: JSON.stringify({ t: 'chal', nh: proto.b64(nh) }) })
+  await sleep(20)
+  const authMsg = ctl.sent.find((m) => m.t === 'auth')
+  assert.ok(authMsg, 'controller must send auth')
+  const nc = proto.unb64(authMsg.nc)
+  const mac = await proto.authMac(host.keys.auth, 'h2c', nc, nh, proto.fingerprint(FP('aa')), proto.fingerprint(FP('bb')), sid)
+  ctl.onmessage({ data: JSON.stringify({ t: 'ok', mac, ...(otp ? { otp: 1 } : {}) }) })
+  await sleep(20)
+  return ctl
+}
+
+test('ctl.onclose reconnects immediately only when authed or awaiting OTP reply (not during idle 2FA prompt)', async () => {
   sentEnvs.length = 0
   pcs.length = 0
   const host = await makeHost()
   const states = []
   const r = connect(host, { state: (s) => states.push(s), stream() {}, ctl() {}, file() {} })
-  await sleep(20)
-  const hello1 = await proto.open(host.keys.sig, host.hostId, sentEnvs[0])
-  msgHandler(await proto.seal(host.keys.sig, host.hostId, host.devId, 'c', 'offer', { sid: hello1.sid, sdp: FP('aa'), ice: [] }))
-  await sleep(20)
-  const ctl1 = pcs[0].openChannel('ctl')
-  const beforeHellos = sentEnvs.filter((e) => e.t === 'hello').length
+  try {
+    // Case 1: in 2FA prompt BEFORE submitting any code (v0.2.5 second-window case) -> must NOT re-dial immediately
+    await sleep(20)
+    const hello1 = await proto.open(host.keys.sig, host.hostId, sentEnvs[0])
+    msgHandler(await proto.seal(host.keys.sig, host.hostId, host.devId, 'c', 'offer', { sid: hello1.sid, sdp: FP('aa'), ice: [] }))
+    await sleep(20)
+    const ctl1 = await completeAuth(host, pcs[0], hello1.sid, { otp: true })
+    assert.equal(states.at(-1), 'otp')
+    const hellosBeforeIdleClose = sentEnvs.filter((e) => e.t === 'hello').length
+    ctl1.readyState = 'closed'
+    ctl1.onclose()
+    await sleep(25)
+    assert.equal(sentEnvs.filter((e) => e.t === 'hello').length, hellosBeforeIdleClose, 'idle 2FA prompt close must NOT immediately re-dial')
 
-  // Host closes ctl channel (e.g. 5 wrong 2FA codes / revoked device)
-  ctl1.readyState = 'closed'
-  ctl1.onclose()
-  await sleep(20)
-  assert.equal(states.at(-1), 'offline')
-  const hellos = sentEnvs.filter((e) => e.t === 'hello')
-  assert.equal(hellos.length, beforeHellos + 1, 'must immediately re-dial a fresh hello')
-  const hello2 = await proto.open(host.keys.sig, host.hostId, hellos.at(-1))
-  assert.notEqual(hello2.sid, hello1.sid)
+    // Case 2: after submitting a 2FA code (5x wrong code host close) -> MUST reconnect immediately
+    ctl1.readyState = 'open'
+    r.otp('000000')
+    ctl1.readyState = 'closed'
+    ctl1.onclose()
+    await sleep(25)
+    assert.equal(states.at(-1), 'offline')
+    const hellosAfterOtp = sentEnvs.filter((e) => e.t === 'hello')
+    assert.equal(hellosAfterOtp.length, hellosBeforeIdleClose + 1, 'must immediately re-dial when awaiting OTP reply')
+    const hello2 = await proto.open(host.keys.sig, host.hostId, hellosAfterOtp.at(-1))
+    assert.notEqual(hello2.sid, hello1.sid)
 
-  // Open ctl2, close locally, then fire late ctl2.onclose() -> must NOT re-dial
-  msgHandler(await proto.seal(host.keys.sig, host.hostId, host.devId, 'c', 'offer', { sid: hello2.sid, sdp: FP('aa'), ice: [] }))
-  await sleep(20)
-  const ctl2 = pcs[1].openChannel('ctl')
-  const afterCloseHellos = sentEnvs.filter((e) => e.t === 'hello').length
-  r.close()
-  ctl2.readyState = 'closed'
-  ctl2.onclose()
-  await sleep(20)
-  assert.equal(sentEnvs.filter((e) => e.t === 'hello').length, afterCloseHellos)
-  assert.equal(states.at(-1), 'closed')
+    // Case 3: fully authenticated session closed by host -> MUST reconnect immediately
+    msgHandler(await proto.seal(host.keys.sig, host.hostId, host.devId, 'c', 'offer', { sid: hello2.sid, sdp: FP('aa'), ice: [] }))
+    await sleep(20)
+    const ctl2 = await completeAuth(host, pcs[1], hello2.sid, { otp: false })
+    assert.equal(states.at(-1), 'connected')
+    const hellosBeforeAuthedClose = sentEnvs.filter((e) => e.t === 'hello').length
+    ctl2.readyState = 'closed'
+    ctl2.onclose()
+    await sleep(25)
+    const hellosAfterAuthed = sentEnvs.filter((e) => e.t === 'hello')
+    assert.equal(hellosAfterAuthed.length, hellosBeforeAuthedClose + 1, 'must immediately re-dial when authed session closes')
+
+    // Case 4: after local close(), late ctl.onclose() must NOT re-dial
+    const hello3 = await proto.open(host.keys.sig, host.hostId, hellosAfterAuthed.at(-1))
+    msgHandler(await proto.seal(host.keys.sig, host.hostId, host.devId, 'c', 'offer', { sid: hello3.sid, sdp: FP('aa'), ice: [] }))
+    await sleep(20)
+    const ctl3 = await completeAuth(host, pcs[2], hello3.sid, { otp: false })
+    const afterCloseHellos = sentEnvs.filter((e) => e.t === 'hello').length
+    r.close()
+    ctl3.readyState = 'closed'
+    ctl3.onclose()
+    await sleep(20)
+    assert.equal(sentEnvs.filter((e) => e.t === 'hello').length, afterCloseHellos)
+    assert.equal(states.at(-1), 'closed')
+  } finally {
+    r.close()
+  }
 })
 
 test('missing SHA-256 fingerprint in offer SDP during chal closes cleanly instead of hanging', async () => {
