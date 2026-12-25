@@ -424,15 +424,23 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   let gate: Promise<unknown> = Promise.resolve() // keeps key order when a paste first has to sync the clipboard
   function onKey(e: KeyboardEvent, d: 0 | 1) {
     // 229 / isComposing = soft keyboard or IME: that text arrives through the textarea below instead.
-    if (e.isComposing || e.keyCode === 229 || !e.code || panel.open || otpDlg.open || (e.target as HTMLElement).closest?.('dialog')) return
+    if (e.isComposing || e.keyCode === 229 || e.target === kb && (!e.code || e.keyCode === 231) || panel.open || otpDlg.open || (e.target as HTMLElement).closest?.('dialog')) return
     if (remoteOnly) {
       // TV remote: D-pad/OK move around the toolbar and menus; the Menu key jumps there from the picture.
       if ((e.target as HTMLElement).closest?.('#bar, #menu')) return
       if (e.code === 'ContextMenu') { e.preventDefault(); if (d) bar.querySelector<HTMLElement>('button:not([hidden])')?.focus(); return }
     }
-    e.preventDefault()
     const paste = d && e.code === 'KeyV' && (e.ctrlKey || e.metaKey) && !e.repeat
-    const code = e.code
+    // Input tools (Unikey, EVKey, the emoji panel…) send characters that are no key: VK_PACKET (231) on Windows, whose `code` means nothing.
+    // The Backspace they press before an accented letter may come without a code.
+    if ((e.keyCode === 231 || !e.code) && e.key?.length === 1) {
+      const s = e.key
+      if (d) gate = gate.then(() => remote.send({ t: 'tx', s }))
+      return
+    }
+    const code = e.code || (e.key === 'Backspace' ? e.key : '')
+    if (!code) return
+    e.preventDefault()
     gate = gate.then(() => (paste ? pushClip() : undefined)).then(() => {
       key(code, d)
       if (!d && sticky.size && !MODS.some(([, c]) => c === code)) releaseAll()
