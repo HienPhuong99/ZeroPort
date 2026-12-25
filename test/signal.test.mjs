@@ -6,6 +6,7 @@ import { build } from 'vite'
 const open = []
 globalThis.EventSource = class {
   static OPEN = 1
+  static CLOSED = 2
   constructor(url) { this.url = url; this.readyState = 1; open.push(this) }
   close() { this.readyState = 2; open.splice(open.indexOf(this), 1) }
 }
@@ -30,4 +31,21 @@ test('pairing again with the same host listens for the new device id', () => {
   assert.deepEqual(open.map((s) => s.url), ['http://10.0.0.2:47800/m?d=AAAAAAAAAAA'])
   l.lan('BBBBBBBBBBB', ['10.0.0.2:47800']) // revoked and paired again: same address, new id
   assert.deepEqual(open.map((s) => s.url), ['http://10.0.0.2:47800/m?d=BBBBBBBBBBB'])
+})
+
+test('a stream the browser gave up on is opened again, unless it was replaced', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const l = link('host2'), mine = () => open.filter((s) => s.url.includes('10.0.0.3'))
+  const giveUp = (s) => { s.close(); s.onerror() } // what a 404 does
+  l.lan('AAAAAAAAAAA', ['10.0.0.3:47800'])
+  assert.equal(l.online, true)
+  giveUp(mine()[0])
+  assert.deepEqual([l.online, mine().length], [false, 0])
+  t.mock.timers.tick(10_000)
+  mine()[0].onopen()
+  assert.deepEqual([l.online, mine().length], [true, 1])
+  giveUp(mine()[0])
+  l.lan('BBBBBBBBBBB', ['10.0.0.3:47800']) // paired again while waiting
+  t.mock.timers.tick(10_000)
+  assert.deepEqual(mine().map((s) => s.url), ['http://10.0.0.3:47800/m?d=BBBBBBBBBBB'])
 })
