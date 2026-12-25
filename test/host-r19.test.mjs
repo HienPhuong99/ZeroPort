@@ -222,4 +222,32 @@ test('watchClipboard does not overwrite viewer clip arriving during initial clip
   await until(() => s1.pc.closed, 's1 closed')
 })
 
+test('clipboard poll: a read overtaken by a viewer clip is dropped, too long a text is announced once', async () => {
+  pcs = []
+  clipTick = null
+  clipReadImpl = async () => 'init-text'
+  const s1 = await authSession()
+  await until(() => typeof clipTick === 'function', 'clip timer started')
+  const got = (t) => s1.ctl.sent.map((x) => JSON.parse(x)).filter((m) => m.t === t).map((m) => m.s)
+
+  const slow = defer()
+  clipReadImpl = () => slow.promise
+  const tick = clipTick()
+  s1.ctl.onmessage({ data: JSON.stringify({ t: 'clip', s: 'from-viewer' }) })
+  await sleep(20)
+  slow.resolve('older-host-text')
+  await tick
+  assert.deepEqual(got('clip'), [])
+
+  const notes = got('note').length
+  clipReadImpl = async () => 'a'.repeat(70_000)
+  await clipTick()
+  await clipTick()
+  assert.deepEqual(got('clip'), [])
+  assert.equal(got('note').length, notes + 1)
+
+  await sendToHost(s1.sid, 'bye', {})
+  await until(() => s1.pc.closed, 's1 closed')
+})
+
 test.after(() => setTimeout(() => process.exit(), 50)) // host.ts keeps a 6-hourly timer
