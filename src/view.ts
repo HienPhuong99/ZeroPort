@@ -335,6 +335,12 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   const pts = new Map<number, { x: number; y: number; x0: number; y0: number; t0: number }>()
   let moved = false, dragging = false, lastTap = 0, longPress = 0, maxFingers = 0
   let two: { dist: number; cx: number; cy: number; mode: '' | 'pinch' | 'scroll' } | null = null
+  const releaseTouch = () => {
+    pts.clear()
+    clearTimeout(longPress)
+    two = null; maxFingers = 0
+    if (dragging) { dragging = false; press(0, 0) }
+  }
   const twoInfo = () => {
     const [a, b] = [...pts.values()]
     return { dist: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 }
@@ -433,7 +439,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     const paste = d && e.code === 'KeyV' && (e.ctrlKey || e.metaKey) && !e.repeat
     // Input tools (Unikey, EVKey, the emoji panel…) send characters that are no key: VK_PACKET (231) on Windows, whose `code` means nothing.
     // The Backspace they press before an accented letter may come without a code.
-    if ((e.keyCode === 231 || !e.code) && e.key?.length === 1) {
+    if ((e.keyCode === 231 || !e.code) && e.key && [...e.key].length === 1) {
       const s = e.key
       if (d) gate = gate.then(() => remote.send({ t: 'tx', s }))
       return
@@ -448,7 +454,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }
   addEventListener('keydown', (e) => onKey(e, 1), sig)
   addEventListener('keyup', (e) => onKey(e, 0), sig)
-  addEventListener('blur', () => void (gate = gate.then(() => { releaseAll(); releaseBtns() })), sig)
+  addEventListener('blur', () => void (gate = gate.then(() => { if (!closed) { releaseAll(); releaseBtns(); releaseTouch() } })), sig)
 
   // Soft keyboards do not send usable key events, so diff a hidden field's value (the noVNC trick):
   // works with autocorrect, swipe typing and Vietnamese Telex, which rewrite earlier characters.
@@ -522,6 +528,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   const openPanel = (kind: typeof panelKind) => {
     panelKind = kind
     wantInfo = false
+    void (gate = gate.then(() => { if (!closed) { releaseAll(); releaseBtns(); releaseTouch() } }))
     if (!panel.open) panel.showModal()
   }
   panel.addEventListener('close', () => {
@@ -863,7 +870,8 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     const pc = remote.pc()
     if (stats.hidden || !pc) return
     let line = ''
-    const report = await pc.getStats()
+    const report = await pc.getStats().catch(() => null)
+    if (!report || closed) return
     report.forEach((r: any) => {
       if (r.type === 'inbound-rtp' && r.kind === 'video') {
         const dt = r.timestamp - prev.t, dBytes = r.bytesReceived - prev.bytes
@@ -893,10 +901,10 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     if (closed) return
     closed = true
     clearTimeout(noteTimer)
-    clearTimeout(longPress)
     clearTimeout(termTimer); termTimer = 0
     releaseAll()
     releaseBtns()
+    releaseTouch()
     if (rec && rec.state !== 'inactive') rec.stop()
     rec = null
     if (!anno.hidden) remote.send({ t: 'anno', close: true })
