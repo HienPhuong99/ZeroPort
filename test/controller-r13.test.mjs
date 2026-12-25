@@ -54,6 +54,7 @@ class FakePC {
 globalThis.__zpCtrlR13Signal = {
   link: () => ({
     lan() {},
+    onPresence: () => () => {},
     send: async (env) => { sentEnvs.push(env) },
     onMsg: (fn) => {
       msgHandler = fn

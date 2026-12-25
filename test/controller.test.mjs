@@ -86,9 +86,12 @@ class FakePC {
   }
 }
 
+let presence = () => {}
 globalThis.__zpCtrlSignal = {
   link: () => ({
     lan() {},
+    online: false,
+    onPresence: (fn) => { presence = fn; fn(false); return () => { presence = () => {} } },
     send: async (env) => { sentEnvs.push(env) },
     onMsg: (fn) => {
       msgHandler = fn
@@ -267,6 +270,38 @@ test('disconnected state triggers reconnect after grace timeout, cancelled if co
     assert.equal(states.at(-1), 'offline')
     assert.ok(sentEnvs.length > before)
     r.close()
+  } finally {
+    restoreTimers()
+  }
+})
+
+test('the host coming online while nobody answers: hello again at once, but never over a working connection', async () => {
+  sentEnvs.length = 0
+  pcs.length = 0
+  installTimers()
+  try {
+    const host = await makeHost()
+    const r = connect(host, { state() {}, stream() {}, ctl() {}, file() {} })
+    const hellos = async () => { await sleep(20); return sentEnvs.filter((e) => e.t === 'hello').length }
+    assert.equal(await hellos(), 1)
+    presence(true)
+    assert.equal(await hellos(), 2)
+    presence(true) // no change
+    assert.equal(await hellos(), 2)
+
+    const { sid } = await proto.open(host.keys.sig, 'h1', sentEnvs.at(-1))
+    await msgHandler(await proto.seal(host.keys.sig, 'h1', 'd1', 'c', 'offer', { sid, sdp: FP('aa'), ice: [] }))
+    await sleep(20)
+    assert.equal(pcs.length, 1)
+    presence(false); presence(true) // signaling blinked, the connection itself is fine
+    assert.equal(await hellos(), 2)
+    pcs[0].connectionState = 'disconnected' // the host restarted
+    presence(false); presence(true)
+    assert.equal(await hellos(), 3)
+
+    r.close()
+    presence(false); presence(true)
+    assert.equal(await hellos(), 3)
   } finally {
     restoreTimers()
   }
