@@ -28,14 +28,22 @@ export async function power(cmd) {
 }
 
 // ---- system info ------------------------------------------------------------------------------
+export function parseTasklistCsv(out) {
+  return String(out).split(/\r?\n/).filter(Boolean).map((l) => {
+    if (!l.startsWith('"') || !l.endsWith('"')) return null
+    const f = l.slice(1, -1).split('","')
+    if (f.length < 5) return null
+    const pid = +f[1]
+    if (!Number.isInteger(pid)) return null
+    const kb = parseInt(f[4].replace(/\D/g, ''), 10) || 0
+    return { name: f[0], pid, mb: Math.round(kb / 1024) }
+  }).filter(Boolean)
+}
+
 async function processes() {
   if (win32) {
     // "name","pid","session","#","12,345 K"
-    const out = await run('tasklist', ['/fo', 'csv', '/nh'])
-    return out.split(/\r?\n/).filter(Boolean).map((l) => {
-      const f = l.slice(1, -1).split('","')
-      return { name: f[0], pid: +f[1], mb: Math.round(parseInt(f[4].replace(/\D/g, ''), 10) / 1024) }
-    })
+    return parseTasklistCsv(await run('tasklist', ['/fo', 'csv', '/nh']))
   }
   const out = await run('ps', ['-axo', 'pid=,rss=,comm='])
   return out.split('\n').filter(Boolean).map((l) => {
@@ -142,7 +150,7 @@ export function termClose(id) {
   const p = shells.get(id)
   if (!p) return
   shells.delete(id)
-  if (win32) execFile('taskkill', ['/pid', String(p.pid), '/t', '/f'], { windowsHide: true }, () => {})
+  if (win32) { if (p.pid) execFile('taskkill', ['/pid', String(p.pid), '/t', '/f'], { windowsHide: true }, () => {}) }
   else p.kill('SIGKILL')
 }
 export const termCloseAll = () => [...shells.keys()].forEach(termClose)
@@ -176,9 +184,13 @@ export async function wake(list) {
   const valid = (Array.isArray(list) ? list : []).map(String).filter((m) => MAC_RE.test(m)).slice(0, 16)
   if (!valid.length) return 0
   const sock = createSocket('udp4')
-  await new Promise((res, rej) => sock.bind(0, () => res()).once('error', rej))
-  sock.setBroadcast(true)
   try {
+    await new Promise((res, rej) => {
+      const onErr = (e) => rej(e)
+      sock.once('error', onErr)
+      sock.bind(0, () => { sock.removeListener('error', onErr); sock.on('error', () => {}); res() })
+    })
+    sock.setBroadcast(true)
     for (const m of valid) {
       const hw = Buffer.from(m.replace(/[:-]/g, ''), 'hex')
       const pkt = Buffer.concat([Buffer.alloc(6, 0xff), ...Array(16).fill(hw)])

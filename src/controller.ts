@@ -32,7 +32,7 @@ export function connect(host: HostEntry, on: Events): Remote {
   sig.lan(host.devId, host.lan)
   let pc: RTCPeerConnection | null = null
   let ctl: RTCDataChannel | null = null, mv: RTCDataChannel | null = null
-  let sid = '', closed = false, authed = false, tries = 0, otpWait = false
+  let sid = '', closed = false, authed = false, tries = 0, otpWait = false, otpSent = false
   let retry: ReturnType<typeof setTimeout> | undefined
   let discTimer: ReturnType<typeof setTimeout> | undefined
   let pendingIce: RTCIceCandidateInit[] = []
@@ -48,6 +48,7 @@ export function connect(host: HostEntry, on: Events): Remote {
     sid = b64(rand(16))
     authed = false
     otpWait = false
+    otpSent = false
     dialedAt = Date.now()
     on.state(initialState)
     void sendFor(sid, 'hello', { ts: Date.now() })
@@ -106,6 +107,7 @@ export function connect(host: HostEntry, on: Events): Remote {
         if (stale()) return
         void Promise.resolve().then(() => onCtl(JSON.parse(e.data), p, mySid)).catch(console.error)
       }
+      channel.onclose = () => { if (!stale() && ((authed && !otpWait) || otpSent)) dial('offline') }
     }
     p.onconnectionstatechange = () => {
       if (stale()) return
@@ -141,18 +143,19 @@ export function connect(host: HostEntry, on: Events): Remote {
     const fpH = () => fingerprint(p.remoteDescription!.sdp), fpC = () => fingerprint(p.localDescription!.sdp)
     if (m.t === 'chal' && !authed) {
       if (!p.remoteDescription || !p.localDescription) return close()
-      let nh: Uint8Array
-      try { nh = unb64(String(m.nh)) } catch { return close() }
+      let nh: Uint8Array, fpHost: Uint8Array, fpCtl: Uint8Array
+      try { nh = unb64(String(m.nh)); fpHost = fpH(); fpCtl = fpC() } catch { return close() }
       if (nh.length !== 32) return close()
       const nc = rand(32)
       nonce = { nh, nc }
-      const mac = await authMac(host.keys.auth, 'c2h', nh, nc, fpH(), fpC(), mySid)
-      if (stale()) return
+      const mac = await authMac(host.keys.auth, 'c2h', nh, nc, fpHost, fpCtl, mySid)
+      if (stale() || ctl!.readyState !== 'open') return
       ctl!.send(JSON.stringify({ t: 'auth', nc: b64(nc), mac }))
     } else if (m.t === 'ok' && !authed) {
       if (!p.remoteDescription || !p.localDescription) return close()
       const n = nonce
-      const valid = !!n && (await authVerify(host.keys.auth, String(m.mac), 'h2c', n.nc, n.nh, fpH(), fpC(), mySid))
+      let valid = false
+      try { valid = !!n && (await authVerify(host.keys.auth, String(m.mac), 'h2c', n.nc, n.nh, fpH(), fpC(), mySid)) } catch { valid = false }
       if (stale()) return
       if (!valid) {
         close()
@@ -164,6 +167,7 @@ export function connect(host: HostEntry, on: Events): Remote {
       otpWait = !!m.otp
       on.state(otpWait ? 'otp' : 'connected')
     } else if (m.t === 'otp' && otpWait) {
+      otpSent = false
       if (m.ok) { otpWait = false; on.state('connected') }
       else on.state('otp', m.msg ? String(m.msg) : 'Sai mã, thử lại')
     } else if (authed && !otpWait) on.ctl(m)
@@ -184,7 +188,7 @@ export function connect(host: HostEntry, on: Events): Remote {
   return {
     send: (m) => { if (authed && !otpWait && ctl?.readyState === 'open') ctl.send(JSON.stringify(m)) },
     move: (m) => { if (authed && !otpWait && mv?.readyState === 'open') mv.send(JSON.stringify(m)) },
-    otp: (code) => { if (otpWait && ctl?.readyState === 'open') ctl.send(JSON.stringify({ t: 'otp', code })) },
+    otp: (code) => { if (otpWait && ctl?.readyState === 'open') { otpSent = true; ctl.send(JSON.stringify({ t: 'otp', code })) } },
     pc: () => pc,
     close,
   }
