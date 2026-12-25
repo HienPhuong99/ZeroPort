@@ -423,7 +423,14 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }
   pick.addEventListener('change', () => { upload(pick.files); pick.value = '' }, sig)
   stage.addEventListener('dragover', (e) => e.preventDefault(), sig)
-  stage.addEventListener('drop', (e) => { e.preventDefault(); upload(e.dataTransfer?.files) }, sig)
+  stage.addEventListener('drop', (e) => {
+    e.preventDefault()
+    // A dropped folder is also in `files`, as a file of 0 bytes on Windows: it would arrive as an empty file.
+    // The whole drop is refused, since the progress of the other files would replace this message.
+    const folder = [...e.dataTransfer?.items ?? []].map((i) => i.webkitGetAsEntry?.()).find((d) => d?.isDirectory)
+    if (folder) return say(`Chưa gửi gì: “${folder.name}” là thư mục, hãy nén lại thành một tệp`, 8000)
+    upload(e.dataTransfer?.files)
+  }, sig)
 
   function screenshot() {
     if (!video.videoWidth || !video.videoHeight) return say('Chưa có hình ảnh để chụp')

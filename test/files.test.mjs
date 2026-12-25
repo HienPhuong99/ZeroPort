@@ -104,3 +104,21 @@ test('openSink and download stream through zpAndroid when present', async () => 
     delete globalThis.zpAndroid
   }
 })
+
+test('a file that cannot be read to its end is dropped and reported, and the next one still arrives', async () => {
+  for (const read of [async (o, n) => new Uint8Array(o ? 5 : n), async (o, n) => { if (o) throw new Error('gone'); return new Uint8Array(n) }]) {
+    const [txCh, rxCh] = mockPair()
+    const closed = [], failed = []
+    let done
+    const both = new Promise((res) => { done = res })
+    makeTransfer(rxCh, async (name) => ({ write: async () => {}, close: async (ok) => { closed.push([name, ok]); if (closed.length === 2) done() } }), () => {}, (name) => failed.push(name))
+    const tx = makeTransfer(txCh, async () => {}, () => {})
+    await assert.rejects(tx.send('cut.bin', 40_000, read))
+    await new Promise((r) => setTimeout(r, 10))
+    assert.deepEqual(closed, [['cut.bin', false]], 'dropped right away, not when the next file comes')
+    await tx.send('next.bin', 3, async (o, n) => new Uint8Array(n))
+    await both
+    assert.deepEqual(closed[1], ['next.bin', true])
+    assert.deepEqual(failed, ['cut.bin'])
+  }
+})
