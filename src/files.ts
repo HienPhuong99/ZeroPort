@@ -74,10 +74,14 @@ const zpAndroid = () => (globalThis as any).zpAndroid as {
   saveClose(id: number, ok: boolean): boolean
 } | undefined
 
+const ANDROID_CHUNK = 65_536
+
 function toBase64(u: Uint8Array): string {
-  let s = ''
-  for (const b of u) s += String.fromCharCode(b)
-  return btoa(s)
+  const parts: string[] = []
+  for (let i = 0; i < u.length; i += 8192) {
+    parts.push(String.fromCharCode(...u.subarray(i, i + 8192)))
+  }
+  return btoa(parts.join(''))
 }
 
 /** Where received files go: straight to disk in desktop/Android apps, otherwise memory then a browser download. */
@@ -90,9 +94,19 @@ export async function openSink(name: string): Promise<Sink> {
   if (android) {
     const id = android.saveOpen(name, 'application/octet-stream')
     if (id < 0) throw new Error('android saveOpen failed')
+    let closed = false
     return {
-      write: async (c) => { if (!android.saveWrite(id, toBase64(new Uint8Array(c)))) throw new Error('android saveWrite failed') },
-      close: async (ok) => { if (!android.saveClose(id, ok) && ok) throw new Error('android saveClose failed') },
+      write: async (c) => {
+        const view = new Uint8Array(c)
+        for (let o = 0; o < view.length; o += ANDROID_CHUNK) {
+          if (!android.saveWrite(id, toBase64(view.subarray(o, o + ANDROID_CHUNK)))) throw new Error('android saveWrite failed')
+        }
+      },
+      close: async (ok) => {
+        if (closed) return
+        closed = true
+        if (!android.saveClose(id, ok) && ok) throw new Error('android saveClose failed')
+      },
     }
   }
   // ponytail: whole file held in memory in browsers (fine to ~1 GB on desktop, less on phones); the desktop/Android apps stream.
@@ -107,12 +121,12 @@ export async function download(blob: Blob, name: string) {
   const android = zpAndroid()
   if (android) {
     // MediaRecorder types carry parameters ("video/webm;codecs=vp9,opus"); MediaStore wants the bare type.
-    const id = android.saveOpen(name, blob.type.split(';')[0] || 'application/octet-stream')
+    const id = android.saveOpen(name, blob.type.split(';')[0].trim() || 'application/octet-stream')
     if (id < 0) throw new Error('android saveOpen failed')
     let ok = false
     try {
-      for (let o = 0; o < blob.size; o += 65_536) {
-        const chunk = new Uint8Array(await blob.slice(o, o + 65_536).arrayBuffer())
+      for (let o = 0; o < blob.size; o += ANDROID_CHUNK) {
+        const chunk = new Uint8Array(await blob.slice(o, o + ANDROID_CHUNK).arrayBuffer())
         if (!android.saveWrite(id, toBase64(chunk))) throw new Error('android saveWrite failed')
       }
       ok = true
