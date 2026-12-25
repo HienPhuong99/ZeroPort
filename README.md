@@ -30,6 +30,9 @@ npm test
 
 ```bash
 npm run e2e
+npm run smoke
 ```
 
 `npm run e2e` mở hai bản app trên cùng máy, ghép cặp, kết nối thật và di chuột thật trong chốc lát; sau đó thử chiếu lên một TV DLNA giả (`scripts/fake-tv.mjs`, giải mã bằng `ffmpeg` nếu có) và một cặp app không có Internet (Supabase + STUN bị chặn) chỉ nối qua LAN.
+
+`npm run smoke` cũng mở hai bản app thật nhưng chạy ẩn, chỉ qua LAN và không chạm chuột phím: ghép cặp, có hình, trang host nạp lại thì phiên và terminal tự sống lại, thu hồi rồi ghép lại vẫn nối được. CI chạy phép thử này cho mỗi PR.
