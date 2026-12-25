@@ -272,6 +272,8 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }
   stage.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return
+    // While one button is held the browser reports the others here: `button` is the one that changed, -1 for a plain move.
+    if (e.button >= 0) mouseBtn(e, !!(e.buttons & [1, 4, 2][e.button]))
     if (game) {
       acc.x += e.movementX; acc.y += e.movementY
       accFrame ||= requestAnimationFrame(flushRel)
@@ -281,15 +283,21 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }, sig)
   const heldBtns = new Set<0 | 1 | 2>()
   const releaseBtns = () => { for (const b of [...heldBtns]) { heldBtns.delete(b); remote.send({ t: 'mb', b, d: 0 }) } }
+  function mouseBtn(e: PointerEvent, down: boolean) {
+    const b = e.button as 0 | 1 | 2, d = down ? 1 : 0
+    if (!(b >= 0 && b <= 2) || (!down && !heldBtns.has(b))) return // the latter: already released when the window lost focus
+    if (down && !game) { const p = norm(e); remote.send({ t: 'mm', x: p.x, y: p.y }) } // reliable channel, so the click cannot outrun the move
+    down ? heldBtns.add(b) : heldBtns.delete(b)
+    remote.send({ t: 'mb', b, d })
+  }
   stage.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'touch') return touchDown(e)
     if (!game) stage.setPointerCapture(e.pointerId) // throws while the pointer is locked, which would swallow the click
-    if (!game) { const p = norm(e); remote.send({ t: 'mm', x: p.x, y: p.y }) } // reliable channel, so the click cannot outrun the move
-    if (e.button >= 0 && e.button <= 2) { const b = e.button as 0 | 1 | 2; heldBtns.add(b); remote.send({ t: 'mb', b, d: 1 }) }
+    mouseBtn(e, true)
   }, sig)
   stage.addEventListener('pointerup', (e) => {
     if (e.pointerType === 'touch') return touchUp(e)
-    if (e.button >= 0 && e.button <= 2) { const b = e.button as 0 | 1 | 2; heldBtns.delete(b); remote.send({ t: 'mb', b, d: 0 }) }
+    mouseBtn(e, false)
   }, sig)
   stage.addEventListener('pointercancel', (e) => {
     if (e.pointerType === 'touch') return touchUp(e, true)
