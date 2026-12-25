@@ -106,6 +106,7 @@ export function connect(host: HostEntry, on: Events): Remote {
         if (stale()) return
         void Promise.resolve().then(() => onCtl(JSON.parse(e.data), p, mySid)).catch(console.error)
       }
+      channel.onclose = () => { if (!stale()) dial('offline') }
     }
     p.onconnectionstatechange = () => {
       if (stale()) return
@@ -141,18 +142,19 @@ export function connect(host: HostEntry, on: Events): Remote {
     const fpH = () => fingerprint(p.remoteDescription!.sdp), fpC = () => fingerprint(p.localDescription!.sdp)
     if (m.t === 'chal' && !authed) {
       if (!p.remoteDescription || !p.localDescription) return close()
-      let nh: Uint8Array
-      try { nh = unb64(String(m.nh)) } catch { return close() }
+      let nh: Uint8Array, fpHost: Uint8Array, fpCtl: Uint8Array
+      try { nh = unb64(String(m.nh)); fpHost = fpH(); fpCtl = fpC() } catch { return close() }
       if (nh.length !== 32) return close()
       const nc = rand(32)
       nonce = { nh, nc }
-      const mac = await authMac(host.keys.auth, 'c2h', nh, nc, fpH(), fpC(), mySid)
-      if (stale()) return
+      const mac = await authMac(host.keys.auth, 'c2h', nh, nc, fpHost, fpCtl, mySid)
+      if (stale() || ctl!.readyState !== 'open') return
       ctl!.send(JSON.stringify({ t: 'auth', nc: b64(nc), mac }))
     } else if (m.t === 'ok' && !authed) {
       if (!p.remoteDescription || !p.localDescription) return close()
       const n = nonce
-      const valid = !!n && (await authVerify(host.keys.auth, String(m.mac), 'h2c', n.nc, n.nh, fpH(), fpC(), mySid))
+      let valid = false
+      try { valid = !!n && (await authVerify(host.keys.auth, String(m.mac), 'h2c', n.nc, n.nh, fpH(), fpC(), mySid)) } catch { valid = false }
       if (stale()) return
       if (!valid) {
         close()
