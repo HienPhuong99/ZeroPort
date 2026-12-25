@@ -40,6 +40,8 @@ interface Session {
   /** Admitted while TOTP was on, i.e. with a code (now or within the grace period). */
   otpOk?: boolean
   q: Quality
+  /** Own copy of the capture track while `q.smooth` is on; see tune. */
+  smooth?: MediaStreamTrack
 }
 /** One viewer's picture settings; it outlives a display switch. */
 interface Quality { kbps?: number; fps?: number; scale?: number; smooth?: boolean }
@@ -274,6 +276,7 @@ function end(s: Session) {
   if (s.otpOk && cfg.totp) otpGrace.set(s.dev.devId, Date.now() + OTP_GRACE_MS)
   if (s.log && !authed().some((o) => o.log === s.log)) { s.log.to = Date.now(); void save() }
   s.pc.close()
+  dropCopy(s)
   releaseCapture()
   if (s.authed && !authed().length) {
     // Nobody is watching any more: never leave the screen blacked out or the local keyboard frozen.
@@ -402,7 +405,7 @@ const handlers: Record<string, (s: Session, m: Ctl) => unknown> = {
   },
   quality: (s, m) => {
     s.q = { kbps: num(m.kbps, 200, 50_000), fps: num(m.fps, 5, 120), scale: num(m.scale, 1, 4), smooth: !!m.smooth }
-    return tune(s.video, s.q)
+    return tune(s)
   },
   clip(_s, m) {
     clipLast = String(m.s ?? '').slice(0, CLIP_MAX)
@@ -612,16 +615,23 @@ function stopRecord(id: number) {
   releaseCapture() // the TV hung up before the cast was under way and nobody is watching
 }
 
+/** A copy left running would keep the screen capture alive. */
+function dropCopy(s: Session) {
+  s.smooth?.stop()
+  s.smooth = undefined
+}
+
 async function attachMedia(s: Session) {
   const src = await acquire()
   if (!sessions.has(s.sid)) return releaseCapture() // left while the capture was starting
   const [vt] = src.getVideoTracks(), [at] = src.getAudioTracks()
   vt.contentHint = 'detail'
+  dropCopy(s) // of the previous capture
   await s.video.replaceTrack(vt)
   if (!sessions.has(s.sid)) return
   if (at && at.readyState === 'live') await s.audio.replaceTrack(at)
   if (!sessions.has(s.sid)) return
-  await tune(s.video, s.q)
+  await tune(s)
 }
 
 async function recapture() {
@@ -636,7 +646,17 @@ async function recapture() {
 }
 
 /** Bitrate/fps/sharpness of one viewer's stream. `smooth` favours frame rate over resolution. */
-async function tune(sender: RTCRtpSender, q: Quality) {
+async function tune(s: Session) {
+  const { video: sender, q } = s, vt = capture?.getVideoTracks()[0]
+  // The content hint belongs to the track, and all viewers share one: setting it there for a single viewer made the
+  // streams of the others jump from 0.4 to 6.7 Mbps on a still desktop.
+  if (vt && sender.track && !!q.smooth !== !!s.smooth) {
+    const old = s.smooth
+    s.smooth = q.smooth ? vt.clone() : undefined
+    if (s.smooth) s.smooth.contentHint = 'motion'
+    await sender.replaceTrack(s.smooth ?? vt).catch(console.warn)
+    old?.stop()
+  }
   const p = sender.getParameters()
   if (!p.encodings?.length) return
   p.degradationPreference = q.smooth ? 'maintain-framerate' : 'maintain-resolution'
@@ -647,6 +667,5 @@ async function tune(sender: RTCRtpSender, q: Quality) {
     priority: 'high',
     networkPriority: 'high',
   })
-  if (sender.track) sender.track.contentHint = q.smooth ? 'motion' : 'detail'
   await sender.setParameters(p).catch(console.warn)
 }
