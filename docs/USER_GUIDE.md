@@ -98,7 +98,7 @@ Trên thẻ máy ở **Máy của tôi**:
 ### Các công cụ trong mục `Thêm`
 - **Gửi tệp lên máy chủ:** chọn tệp (hoặc kéo-thả thẳng tệp từ máy tính vào màn hình đang điều khiển). Tệp được lưu vào thư mục `Downloads/ZeroPort` trên máy host (tự đánh số nếu trùng tên, không ghi đè). Không gửi được thư mục: hãy nén lại thành một tệp trước.
 - **Lấy tệp từ máy chủ:** mở hộp thoại chọn tệp trên màn hình host để bạn bấm chọn và tải về thiết bị điều khiển.
-- **Gửi clipboard → máy chủ / Lấy clipboard ← máy chủ:** trên máy tính/Android Chrome, clipboard tự đồng bộ khi chuyển cửa sổ hoặc nhấn `Ctrl+V`; trên iOS Safari cần bấm tay 2 nút này vì trình duyệt chặn đọc/ghi clipboard nền.
+- **Gửi clipboard → máy chủ / Lấy clipboard ← máy chủ:** trên máy tính/Android Chrome, clipboard tự đồng bộ khi chuyển cửa sổ hoặc nhấn `Ctrl+V`; trên iOS Safari và ứng dụng Android cần bấm tay 2 nút này vì hệ thống chặn đọc/ghi clipboard nền.
 - **Chụp ảnh màn hình:** lưu ảnh PNG ngay về máy điều khiển.
 - **Ghi hình phiên / Dừng ghi:** ghi video phiên điều khiển và tải file `.webm`/`.mp4` khi dừng.
 - **Chế độ riêng tư:** phủ đen toàn bộ màn hình máy host (người ngồi cạnh máy host chỉ thấy màn hình đen, còn bạn vẫn nhìn và điều khiển bình thường).

@@ -422,7 +422,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }
   async function pushClip(loud = false) {
     try {
-      const t = await navigator.clipboard.readText()
+      const t: string = (window as any).zpAndroid?.clipRead?.() ?? await navigator.clipboard.readText()
       // Nothing was copied here since the host's text came in: ours is the older one and must not overwrite it.
       if (clipOwed && !loud && (!clipLocal || t === clipLocal)) return await takeClip()
       clipLocal = t
