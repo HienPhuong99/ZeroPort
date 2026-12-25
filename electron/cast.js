@@ -16,6 +16,20 @@ const unxml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quo
 const xml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const get = (url) => fetch(url, { signal: AbortSignal.timeout(TIMEOUT) })
 
+/** Parses a UPnP device description XML for an AVTransport renderer with a non-empty HTTP(S) controlURL. */
+export function parseRenderer(loc, desc) {
+  try {
+    // The AVTransport service block; its controlURL may be relative to URLBase or to the description's own URL.
+    const svc = String(desc).split(/<service>/i).find((b) => /urn:schemas-upnp-org:service:AVTransport:1/.test(b))
+    if (!svc) return null
+    const controlUrl = tag(svc, 'controlURL')
+    if (!controlUrl) return null
+    const control = new URL(controlUrl, tag(desc, 'URLBase') || loc).href
+    if (!/^https?:\/\//i.test(control)) return null
+    return { id: loc, name: unxml(tag(desc, 'friendlyName')) || new URL(loc).hostname, control }
+  } catch { return null }
+}
+
 /** [{ id, name }] of DLNA media renderers that answer within ~3 s. */
 export async function find() {
   const locs = await new Promise((resolve) => {
@@ -65,12 +79,7 @@ export async function find() {
   const list = await Promise.all([...locs].map(async (loc) => {
     try {
       const desc = await (await get(loc)).text()
-      // The AVTransport service block; its controlURL may be relative to URLBase or to the description's own URL.
-      const svc = desc.split(/<service>/i).find((b) => /urn:schemas-upnp-org:service:AVTransport:1/.test(b))
-      if (!svc) return null
-      const control = new URL(tag(svc, 'controlURL'), tag(desc, 'URLBase') || loc).href
-      if (!/^https?:\/\//i.test(control)) return null
-      return { id: loc, name: unxml(tag(desc, 'friendlyName')) || new URL(loc).hostname, control }
+      return parseRenderer(loc, desc)
     } catch { return null }
   }))
   found = new Map(list.filter(Boolean).map((r) => [r.id, r]))
@@ -104,7 +113,7 @@ const DLNA = 'DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=0170000000000000000000
 
 /** Starts casting to renderer `id` (from find()); `port` is the LAN server's. Returns the TV's name. */
 export async function start(id, port, recorder) {
-  const tv = found.get(id)
+  const tv = found.get(id) ?? (cur?.id === id ? { id: cur.id, name: cur.name, control: cur.control } : null)
   if (!tv) throw new Error('Không thấy TV này nữa — tìm lại')
   if (!Number.isInteger(port) || port <= 0) throw new Error('Máy chủ LAN chưa sẵn sàng')
   await stop()

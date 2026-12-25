@@ -489,14 +489,24 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
 
   // ---- M4 panels: power, sysinfo, terminal, Wake-on-LAN -------------------------------------------
   let termActive = false
+  let panelKind: '' | 'power' | 'info' | 'term' | 'wol' | 'tv' | 'tcp' = ''
+  let wantInfo = false
+  let panelGen = 0
+  const openPanel = (kind: typeof panelKind) => {
+    panelKind = kind
+    wantInfo = false
+    if (!panel.open) panel.showModal()
+  }
   panel.addEventListener('close', () => {
     // The close event is queued: one from the previous panel (system info…) can land after the panel was reopened as
     // the terminal, and must not kill the shell that just started.
     if (panel.open) return
+    panelKind = ''
     if (termActive) { termActive = false; remote.send({ t: 'term', close: true }) }
   }, sig)
 
   function showPower() {
+    ++panelGen
     panel.innerHTML = `<strong>Khoá / nguồn máy chủ</strong><div class="plist">
       ${POWER.map(([cmd, label]) => `<button data-p="${cmd}" class="${cmd === 'shutdown' || cmd === 'restart' ? 'danger' : ''}">${label}</button>`).join('')}
     </div><div class="row" style="justify-content:flex-end;margin-top:12px"><button id="pclose">Đóng</button></div>`
@@ -509,7 +519,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
         panel.close()
       }
     })
-    panel.showModal()
+    openPanel('power')
   }
 
   const fmtBytes = (b: number) => `${(b / (1024 ** 3)).toFixed(1)} GB`
@@ -518,6 +528,8 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     return `${d ? `${d}d ` : ''}${h}h ${m}m`
   }
   function showInfo(m: Ctl) {
+    if (!wantInfo && !(panel.open && panelKind === 'info')) return
+    ++panelGen
     const procs = (m.procs as { pid: number; name: string; mb: number }[] | undefined) ?? []
     panel.innerHTML = `<strong>Thông tin hệ thống — ${esc(m.host)}</strong>
       <div class="sysgrid">
@@ -538,10 +550,11 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     panel.querySelectorAll<HTMLElement>('[data-kill]').forEach((b) => {
       b.onclick = () => { if (confirm(`Kết thúc tiến trình PID ${b.dataset.kill}?`)) remote.send({ t: 'kill', pid: +b.dataset.kill! }) }
     })
-    if (!panel.open) panel.showModal()
+    openPanel('info')
   }
 
   function openTerm() {
+    ++panelGen
     termActive = true
     termNew = '' // of the previous shell
     panel.innerHTML = `<strong>Terminal — ${esc(host.name)}</strong>
@@ -564,7 +577,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       inp.value = ''
       remote.send({ t: 'term', s: s + (platform === 'win32' ? '\r\n' : '\n') })
     })
-    panel.showModal()
+    openPanel('term')
     inp.focus()
     remote.send({ t: 'term', open: true })
   }
@@ -584,8 +597,10 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }
 
   async function showWol() {
+    const gen = ++panelGen
+    wantInfo = false
     const others = (await listHosts()).filter((h) => h.hostId !== host.hostId && h.macs?.length)
-    if (closed) return
+    if (closed || gen !== panelGen) return
     panel.innerHTML = `<strong>Đánh thức máy khác (Wake-on-LAN)</strong>
       <div class="sub" style="margin:6px 0 12px">Nhờ <b>${esc(host.name)}</b> gửi gói đánh thức vào mạng LAN của nó.</div>
       ${others.map((h) => `<button data-w="${esc(h.macs!.join(','))}" class="witem"><span>${esc(h.name)}</span><span class="sub">${esc(h.macs![0])}</span></button>`).join('')
@@ -606,12 +621,13 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       remote.send({ t: 'wol', macs: [mac] })
       panel.close()
     })
-    if (!panel.open) panel.showModal()
+    openPanel('wol')
   }
 
   // ---- M7: cast the host's screen to a TV on its network (electron/cast.js) ----------------------
   let tvName: string | null = null
   function showTvs() {
+    ++panelGen
     panel.innerHTML = `<strong>Chiếu màn hình máy chủ lên TV</strong>
       <div class="sub" style="margin:6px 0 12px">Smart TV (DLNA) cùng mạng với <b>${esc(host.name)}</b>. Xem trên TV, điều khiển bằng thiết bị này.</div>
       <div id="tvlist" class="sub">Đang tìm TV…</div>
@@ -619,7 +635,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     panel.querySelector('#tvclose')!.addEventListener('click', () => panel.close())
     panel.querySelector('#tvstop')?.addEventListener('click', () => { remote.send({ t: 'tv', stop: 1 }); panel.close() })
     remote.send({ t: 'tv' })
-    panel.showModal()
+    openPanel('tv')
   }
   function tvs(m: Ctl) {
     const now = typeof m.tv?.name === 'string' ? m.tv.name : null
@@ -708,7 +724,8 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       })
     }
     paint()
-    panel.showModal()
+    ++panelGen
+    openPanel('tcp')
   }
 
   // ---- toolbar ------------------------------------------------------------------------------------
@@ -776,7 +793,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     else if (b.dataset.m === 'rec') toggleRec()
     else if (b.dataset.m === 'privacy') remote.send({ t: 'privacy', on: !privacyOn })
     else if (b.dataset.m === 'power') showPower()
-    else if (b.dataset.m === 'info') { remote.send({ t: 'sysinfo' }); say('Đang lấy thông tin…', 2000) }
+    else if (b.dataset.m === 'info') { wantInfo = true; remote.send({ t: 'sysinfo' }); say('Đang lấy thông tin…', 2000) }
     else if (b.dataset.m === 'term') openTerm()
     else if (b.dataset.m === 'game') toggleGame()
     else if (b.dataset.m === 'wol') void showWol()
