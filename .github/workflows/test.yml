@@ -35,3 +35,16 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx vite build && npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew --no-daemon testDebugUnitTest assembleDebug
+  # Type check, unit tests and web build on macOS (Apple Silicon).
+  # scripts/smoke.mjs needs macOS Screen Recording (TCC) permission, which headless GitHub runners do not grant.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - run: npm run build

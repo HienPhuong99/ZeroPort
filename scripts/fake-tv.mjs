@@ -43,7 +43,8 @@ export async function fakeTv({ name = 'ZeroPort Test TV', readMs = 4000 } = {}) 
   // SSDP: Windows' own SSDP service also holds 1900, so share the port.
   const ssdp = dgram.createSocket({ type: 'udp4', reuseAddr: true })
   await new Promise((r) => ssdp.bind(1900, r))
-  ssdp.addMembership('239.255.255.250')
+  try { ssdp.addMembership('239.255.255.250') } catch {}
+  try { ssdp.addMembership('239.255.255.250', '127.0.0.1') } catch {}
   ssdp.on('message', (m, from) => {
     if (!/^M-SEARCH/.test(m.toString()) || !/MediaRenderer|ssdp:all/.test(m.toString())) return
     ssdp.send(`HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=60\r\nLOCATION: ${loc}\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\nUSN: uuid:zp-fake-tv\r\n\r\n`, from.port, from.address)
