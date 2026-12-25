@@ -1,5 +1,6 @@
 // File transfer over one ordered, reliable data channel. The two directions are independent:
 // each is a JSON header string {name,size} followed by exactly `size` bytes of binary chunks.
+// A sender that cannot go on sends the header again with size -1: every version drops the half file (up to 0.2.5 without telling the user).
 const CHUNK = 16 * 1024 // safe message size in every browser
 const HIGH = 8 << 20
 
@@ -40,7 +41,7 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
       name = ''
       const h = JSON.parse(data), size = Number(h.size)
       name = String(h.name)
-      if (!Number.isSafeInteger(size) || size < 0) throw new Error('bad header')
+      if (!Number.isSafeInteger(size) || size < 0) throw new Error(size === -1 ? 'bên gửi dừng giữa chừng' : 'bad header')
       rx = { name, size, got: 0, sink: await open(name, size) }
     } else if (rx) {
       if (rx.got + data.byteLength > rx.size) throw new Error('transfer size overflow')
@@ -56,11 +57,18 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
   const send = (name: string, size: number, read: Reader) =>
     (sending = sending.catch(() => {}).then(async () => {
       ch.send(JSON.stringify({ name, size }))
-      for (let o = 0; o < size; o += CHUNK) {
-        if (ch.bufferedAmount > HIGH) await drained(ch)
-        if (ch.readyState !== 'open') throw new Error('channel closed')
-        ch.send((await read(o, Math.min(CHUNK, size - o))) as ArrayBuffer)
-        progress('up', name, Math.min(size, o + CHUNK), size)
+      try {
+        for (let o = 0; o < size; o += CHUNK) {
+          if (ch.bufferedAmount > HIGH) await drained(ch)
+          if (ch.readyState !== 'open') throw new Error('channel closed')
+          const n = Math.min(CHUNK, size - o), chunk = await read(o, n)
+          if (chunk.byteLength !== n) throw new Error('tệp bị cắt ngắn trong lúc gửi')
+          ch.send(chunk as ArrayBuffer)
+          progress('up', name, o + n, size)
+        }
+      } catch (err) {
+        if (ch.readyState === 'open') ch.send(JSON.stringify({ name, size: -1 }))
+        throw err
       }
       progress('up', name, size, size)
     }))

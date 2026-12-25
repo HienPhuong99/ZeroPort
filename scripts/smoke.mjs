@@ -1,5 +1,5 @@
-// Two real app instances on this machine, LAN only: pair, get a picture, forward a TCP port, survive a host page reload,
-// pair again.
+// Two real app instances on this machine, LAN only: pair, get a picture, send a file, forward a TCP port,
+// survive a host page reload, pair again.
 // Unlike e2e.mjs it needs no Internet and never touches the mouse or keyboard, so CI runs it on every pull request.
 // Run: npm run smoke      (node scripts/smoke.mjs <dir> checks another built checkout)
 import { spawn } from 'node:child_process'
@@ -7,15 +7,19 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 import { randomBytes } from 'node:crypto'
 import electron from 'electron'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const app = process.argv[2] ?? '.', data = await mkdtemp(join(tmpdir(), 'zp-smoke-')), procs = []
 
+// Received files go to the temporary folder, not to the real Downloads.
+const preload = join(data, 'downloads.cjs')
+await writeFile(preload, `require('electron').app.setPath('downloads', ${JSON.stringify(data)})`)
+
 async function launch(profile, port) {
-  const p = spawn(electron, [app, `--user-data-dir=${data}`, `--profile=${profile}`, `--remote-debugging-port=${port}`, '--hidden',
+  const p = spawn(electron, ['-r', preload, app, `--user-data-dir=${data}`, `--profile=${profile}`, `--remote-debugging-port=${port}`, '--hidden',
     '--host-resolver-rules=MAP *.supabase.co ~NOTFOUND, MAP stun.* ~NOTFOUND'], { stdio: 'ignore' })
   procs.push(p)
   let page
@@ -33,6 +37,13 @@ async function launch(profile, port) {
     const { result, error } = await cmd('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true })
     if (error || result.exceptionDetails) throw new Error(error?.message ?? result.exceptionDetails.exception?.description)
     return result.result.value
+  }
+  /** Drops files or folders of this machine on the page (DevTools event, the real mouse does not move). */
+  run.drop = async (...files) => {
+    for (const type of ['dragEnter', 'dragOver', 'drop']) {
+      const { error } = await cmd('Input.dispatchDragEvent', { type, x: 300, y: 300, data: { items: [], files, dragOperationsMask: 1 } })
+      if (error) throw new Error(error.message)
+    }
   }
   run.reload = () => cmd('Page.reload')
   run.until = async (expression, what, ms = 30_000) => { // a page that is just reloading may throw: try again
@@ -83,6 +94,17 @@ try {
   await ctl(click('[data-act=connect]'))
   await ctl.until(PICTURE, 'picture')
   step('paired, picture over LAN')
+
+  const file = randomBytes(3 << 20), folder = join(data, 'folder')
+  await mkdir(folder); await writeFile(join(data, 'sent.bin'), file)
+  await ctl.drop(folder, join(data, 'sent.bin'))
+  await ctl.until(`document.querySelector('#note').textContent.includes('folder')`, 'folder refused')
+  await ctl.drop(join(data, 'sent.bin'))
+  const saved = join(data, 'ZeroPort')
+  for (let i = 0; i < 50 && (await readFile(join(saved, 'sent.bin')).catch(() => '')).length < file.length; i++) await sleep(200)
+  assert.ok(file.equals(await readFile(join(saved, 'sent.bin'))), 'file arrived with different bytes')
+  assert.deepEqual(await readdir(saved), ['sent.bin'], 'the refused drop must not send anything')
+  step('file sent by drag and drop, folder refused')
 
   const target = await listen(net.createServer({ allowHalfOpen: true }, (s) => s.on('error', () => {}).pipe(s)))
   const spare = net.createServer(), local = await listen(spare) // a port that is free right now
