@@ -4,7 +4,7 @@ import qrcode from 'qrcode-generator'
 import { link, unlink } from './signal'
 import { deriveKeys, parsePairing } from './proto'
 import { listHosts, removeHost, saveHost, type HostEntry } from './store'
-import { activeSessions, castInfo, castStop, castTo, findTvs, hostCfg, hostStats, installUpdate, isHost, newPairing, revoke, startHost, totpBegin, totpDisable, totpEnable, updateInfo, updateSettings, type LogEntry } from './host'
+import { activeSessions, castInfo, castStop, castTo, findTvs, hostCfg, hostStats, installUpdate, isHost, newPairing, revoke, saveFailed, startHost, totpBegin, totpDisable, totpEnable, updateInfo, updateSettings, type LogEntry } from './host'
 import { openSession } from './view'
 import { openWall } from './wall'
 import { I, LOGO } from './icons'
@@ -114,6 +114,7 @@ async function render() {
     </form>
     ${cfg ? `
       <h2>Máy này</h2>
+      ${saveFailed() ? '<div class="card" role="alert" data-save>Chưa lưu được cài đặt xuống đĩa — đang tự thử lại. Đừng thoát ZeroPort lúc này.</div>' : ''}
       <div class="card">
         <span class="dot on"></span>
         <div class="grow"><div class="name">${esc(cfg.name)}</div>

@@ -241,3 +241,14 @@ test('turning on TOTP does not wave through a device that never entered a code',
 })
 
 test.after(() => setTimeout(() => process.exit(), 50)) // host.ts keeps a 6-hourly timer
+
+test('a revoked device stays revoked although the settings file was held when it was revoked', async () => {
+  const p = await pair('lost phone'), set = zp.cfgSet, saved = () => cfg.devices.some((d) => d.devId === p.devId)
+  assert.equal(saved(), true)
+  zp.cfgSet = async () => { throw new Error('EPERM') }
+  await h.revoke(p.devId)
+  assert.deepEqual([saved(), h.saveFailed()], [true, true])
+  zp.cfgSet = set
+  await sleep(3200) // the next try
+  assert.deepEqual([saved(), h.saveFailed()], [false, false])
+})
