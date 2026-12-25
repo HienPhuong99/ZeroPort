@@ -121,7 +121,10 @@ export function termOpen(id, emit) {
   p.on('exit', (code) => { if (shells.get(id) !== p) return; shells.delete(id); emit('exit', code) })
   shells.set(id, p)
 }
-export function termWrite(id, s) { shells.get(id)?.stdin.write(String(s)) }
+export function termWrite(id, s) {
+  const p = shells.get(id)
+  if (p && !p.stdin.destroyed && !p.stdin.writableEnded) p.stdin.write(String(s))
+}
 export function termClose(id) {
   const p = shells.get(id)
   if (!p) return
@@ -231,16 +234,29 @@ function wire(map, key, sock, id, emit) {
 }
 export const tcpAck = (sid, id) => { const k = `${sid}:${id}`; (tcpHostConns.get(k) ?? tcpCtlConns.get(k))?.resume() }
 
+// Last-resort safety fuse so a permanently dead local reader cannot exhaust memory;
+// high enough (256 MiB) that legitimate LAN bursts survive short consumer pauses.
+export const TCP_MAX_BUF = 256 << 20
+
+function safeTcpSend(map, key, buf) {
+  const sock = map.get(key)
+  if (!sock || sock.destroyed || sock.writableEnded) return
+  if (sock.writableLength > TCP_MAX_BUF) { sock.destroy(); return }
+  sock.write(Buffer.from(buf))
+}
+
 export function tcpHostOpen(sid, id, port, emit) {
   const key = `${sid}:${id}`
   if (tcpHostConns.has(key)) return
   if (!validPort(port) || tcpHostConns.size >= 64) return emit('close', id)
   wire(tcpHostConns, key, net.createConnection({ host: '127.0.0.1', port, allowHalfOpen: true }), id, emit)
 }
-// ponytail: writes are not flow-controlled — if the local program stops reading, Node buffers what the network
-// delivers. Add a per-connection window (credit frames) if tunnels ever carry bulk data to slow consumers.
-export const tcpHostSend = (sid, id, buf) => { tcpHostConns.get(`${sid}:${id}`)?.write(Buffer.from(buf)) }
-export const tcpHostDrop = (sid, id) => { tcpHostConns.get(`${sid}:${id}`)?.end() }
+// Cap outbound buffers so a stalled local reader is dropped instead of growing main-process memory unboundedly.
+export const tcpHostSend = (sid, id, buf) => safeTcpSend(tcpHostConns, `${sid}:${id}`, buf)
+export const tcpHostDrop = (sid, id) => {
+  const sock = tcpHostConns.get(`${sid}:${id}`)
+  if (sock && !sock.destroyed && !sock.writableEnded) sock.end()
+}
 
 export async function tcpListen(sid, localPort, remotePort, emit) {
   if (!validPort(localPort) || !validPort(remotePort)) throw new Error('Cổng không hợp lệ (1–65535)')
@@ -264,8 +280,11 @@ export function tcpUnlisten(sid, localPort) {
   const k = `${sid}:${localPort}`, entry = tcpServers.get(k)
   if (entry) { tcpServers.delete(k); entry.server.close() }
 }
-export const tcpCtlSend = (sid, id, buf) => { tcpCtlConns.get(`${sid}:${id}`)?.write(Buffer.from(buf)) }
-export const tcpCtlDrop = (sid, id) => { tcpCtlConns.get(`${sid}:${id}`)?.end() }
+export const tcpCtlSend = (sid, id, buf) => safeTcpSend(tcpCtlConns, `${sid}:${id}`, buf)
+export const tcpCtlDrop = (sid, id) => {
+  const sock = tcpCtlConns.get(`${sid}:${id}`)
+  if (sock && !sock.destroyed && !sock.writableEnded) sock.end()
+}
 
 /** `connsOnly` keeps the listeners: used when a session reconnects and the old connections are dead on the far side. */
 export function tcpCloseAll(sid, connsOnly = false) {

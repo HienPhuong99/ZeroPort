@@ -20,18 +20,28 @@ const get = (url) => fetch(url, { signal: AbortSignal.timeout(TIMEOUT) })
 export async function find() {
   const locs = await new Promise((resolve) => {
     const out = new Set(), s = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    let done = false, tResend, tDone
+    const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(tResend)
+      clearTimeout(tDone)
+      try { s.close() } catch {}
+      resolve(out)
+    }
     s.on('message', (m) => {
       const loc = /^location:\s*(\S+)/im.exec(m.toString())?.[1]
       if (loc && /^http:\/\//.test(loc)) out.add(loc)
     })
-    s.on('error', () => resolve(out))
+    s.on('error', finish)
     s.bind(() => {
+      if (done) return
       const st = 'urn:schemas-upnp-org:device:MediaRenderer:1'
       const msg = `M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: ${st}\r\n\r\n`
-      s.send(msg, 1900, '239.255.255.250')
-      setTimeout(() => s.send(msg, 1900, '239.255.255.250'), 700) // UDP: say it twice
+      s.send(msg, 1900, '239.255.255.250', () => {})
+      tResend = setTimeout(() => { if (!done) s.send(msg, 1900, '239.255.255.250', () => {}) }, 700) // UDP: say it twice
     })
-    setTimeout(() => { s.close(); resolve(out) }, 3000)
+    tDone = setTimeout(finish, 3000)
   })
   const list = await Promise.all([...locs].map(async (loc) => {
     try {
@@ -40,6 +50,7 @@ export async function find() {
       const svc = desc.split(/<service>/i).find((b) => /urn:schemas-upnp-org:service:AVTransport:1/.test(b))
       if (!svc) return null
       const control = new URL(tag(svc, 'controlURL'), tag(desc, 'URLBase') || loc).href
+      if (!/^https?:\/\//i.test(control)) return null
       return { id: loc, name: unxml(tag(desc, 'friendlyName')) || new URL(loc).hostname, control }
     } catch { return null }
   }))
@@ -61,8 +72,10 @@ async function soap(control, action, args) {
 /** The local address on the TV's subnet (a TV cannot reach a VPN or virtual adapter address). */
 function localFor(tvHost, port) {
   const mine = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal)
+  const routable = mine.filter((a) => !a.address.startsWith('169.254.'))
+  const pool = routable.length ? routable : mine
   const n = (ip) => ip.split('.').reduce((x, o) => (x << 8) + +o, 0) >>> 0
-  const hit = mine.find((a) => ((n(a.address) ^ n(tvHost)) & n(a.netmask)) === 0) ?? mine[0]
+  const hit = (/^\d+\.\d+\.\d+\.\d+$/.test(tvHost) ? pool.find((a) => ((n(a.address) ^ n(tvHost)) & n(a.netmask)) === 0) : null) ?? pool[0]
   if (!hit) throw new Error('Máy này không có địa chỉ mạng LAN')
   return `${hit.address}:${port}`
 }
@@ -74,6 +87,7 @@ const DLNA = 'DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=0170000000000000000000
 export async function start(id, port, recorder) {
   const tv = found.get(id)
   if (!tv) throw new Error('Không thấy TV này nữa — tìm lại')
+  if (!Number.isInteger(port) || port <= 0) throw new Error('Máy chủ LAN chưa sẵn sàng')
   await stop()
   const token = randomBytes(16).toString('hex')
   const url = `http://${localFor(new URL(tv.control).hostname, port)}/tv/${token}.mp4`
@@ -100,11 +114,13 @@ export async function stop() {
 
 export const casting = () => (cur ? { id: cur.id, name: cur.name } : null)
 
-function endStream(c) {
-  if (!c.res) return
-  c.recorder.end(c.rid)
-  c.res.end()
+function endStream(c, destroy = false) {
+  const res = c.res
+  if (!res) return
   c.res = null
+  c.recorder.end(c.rid)
+  if (destroy) res.destroy()
+  else res.end()
 }
 
 /** lan.js hands over GET/HEAD /tv/<path>: serve it if it is the live token, else return false (404). */
@@ -119,8 +135,9 @@ export function serve(path, req, res) {
   c.res = res
   c.rid = ++rid
   c.recorder.begin(c.rid)
-  const gone = () => { if (c.res === res) { c.recorder.end(c.rid); c.res = null } }
+  const gone = () => { if (c.res === res) { c.res = null; c.recorder.end(c.rid) } }
   req.on('close', gone)
+  res.on('close', gone)
   res.on('error', gone) // TV vanished mid-write (ECONNRESET/EPIPE): must not reach the main process as uncaught
   return true
 }
@@ -130,6 +147,6 @@ export function data(id, chunk) {
   const c = cur
   if (!c?.res || c.rid !== id || c.res.destroyed || c.res.writableEnded) return
   // ponytail: a TV that stops reading is cut off at 32 MB queued; pause the recorder instead if that bites.
-  if (c.res.writableLength > 32 << 20) return endStream(c)
+  if (c.res.writableLength > 32 << 20) return endStream(c, true)
   c.res.write(Buffer.from(chunk))
 }
