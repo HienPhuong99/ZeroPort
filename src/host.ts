@@ -218,6 +218,7 @@ export async function totpDisable() { cfg.totp = undefined; otpGrace.clear(); aw
 
 // ---- signaling --------------------------------------------------------------------------------
 
+let clockTold = 0
 async function onSignal(env: Envelope) {
   if (env?.v !== 1 || env.to !== 'h' || typeof env.d !== 'string') return
   const dev = cfg.devices.find((d) => d.devId === env.d)
@@ -229,7 +230,14 @@ async function onSignal(env: Envelope) {
 
   if (env.t === 'hello') {
     const now = Date.now()
-    if (typeof body.ts !== 'number' || !Number.isFinite(body.ts) || Math.abs(now - body.ts) > 300_000 || seenSids.has(body.sid)) return // stale or replayed
+    if (typeof body.ts !== 'number' || !Number.isFinite(body.ts) || seenSids.has(body.sid)) return // replayed
+    if (Math.abs(now - body.ts) > 300_000) {
+      // An old hello replayed, or one of the two clocks is wrong: tell ours, so that a real caller can call again with it.
+      // At most one a second: whoever replays old ones must not make us talk.
+      if (Math.abs(now - clockTold) < 1000) return
+      clockTold = now
+      return sig.send(await seal(keys.sig, cfg.hostId, dev.devId, 'c', 'bye', { sid: body.sid, now }))
+    }
     for (const [k, ts] of seenSids) if (now - ts > 310_000) seenSids.delete(k)
     if (seenSids.size >= 2000) seenSids.delete(seenSids.keys().next().value!)
     seenSids.set(body.sid, now)
