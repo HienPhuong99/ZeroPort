@@ -109,9 +109,12 @@ export function termOpen(id, emit) {
   const p = win32
     ? spawn('cmd.exe', ['/Q', '/K', 'chcp 65001 >nul'], { windowsHide: true, cwd: os.homedir() })
     : spawn(process.env.SHELL || '/bin/zsh', ['-i'], { cwd: os.homedir(), env: { ...process.env, TERM: 'dumb' } })
-  const out = (b) => emit('data', b.toString('utf8'))
-  p.stdout.on('data', out)
-  p.stderr.on('data', out)
+  const out = (s) => emit('data', s)
+  // setEncoding, not toString() per chunk: a Vietnamese letter split between two reads would come out as \ufffd.
+  p.stdout.setEncoding('utf8').on('data', out)
+  p.stderr.setEncoding('utf8').on('data', out)
+  // Input sent just as the shell exits fails with EPIPE; unhandled, that is an error dialog on an unattended machine.
+  p.stdin.on('error', () => {})
   p.on('error', (e) => emit('data', `\n[${e.message}]\n`))
   // Only the current shell may report its exit: after a restart the old one dies late, and its 'exit' would
   // otherwise mark the new shell as closed (input silently dropped).
