@@ -48,7 +48,8 @@ const POWER: [string, string, string][] = [
   ['restart', 'Khởi động lại', 'Khởi động lại máy chủ? ZeroPort chỉ kết nối lại được sau khi Windows/macOS đăng nhập xong (cần auto-logon nếu không có ai ở máy).'],
   ['shutdown', 'Tắt máy', 'Tắt máy chủ? Sau đó chỉ bật lại được bằng tay hoặc Wake-on-LAN.'],
 ]
-const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
+/** Local time for file names. */
+const stamp = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace(/[:T]/g, '-')
 
 export function openSession(host: HostEntry, onClose: () => void, qName = host.prefer444 ? QAV1 : '') {
   root.hidden = false
@@ -82,7 +83,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     <dialog id="panel"></dialog>
     <dialog id="otpdlg"><form><strong>Mã xác thực 2 lớp</strong>
       <div class="sub" id="otpmsg">Mở ứng dụng xác thực (Google Authenticator, …) và nhập mã 6 số của ZeroPort.</div>
-      <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="\\d{6}" required style="margin:12px 0">
+      <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="\\d{3} ?\\d{3}" required style="margin:12px 0">
       <div class="row" style="justify-content:flex-end"><button type="button" id="otpno">Huỷ</button><button class="primary">Xác nhận</button></div></form></dialog>
     <textarea id="kb" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"></textarea>`
   const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!
@@ -134,7 +135,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   otpDlg.querySelector('form')!.addEventListener('submit', (e) => {
     e.preventDefault()
     const input = otpDlg.querySelector('input')!
-    remote.otp(input.value.trim())
+    remote.otp(input.value.replace(/\s/g, '')) // authenticator apps show "123 456"
     $('#otpmsg').textContent = 'Đang kiểm tra…'
   }, sig)
   $('#otpno').addEventListener('click', () => close(), sig)
@@ -517,6 +518,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
 
   function openTerm() {
     termActive = true
+    termNew = '' // of the previous shell
     panel.innerHTML = `<strong>Terminal — ${esc(host.name)}</strong>
       <pre id="term-out"></pre>
       <form id="term-in" class="row">

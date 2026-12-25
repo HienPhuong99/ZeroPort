@@ -250,7 +250,7 @@ function showTotp() {
     <div class="sub" style="margin-top:6px">Quét QR bằng Google Authenticator / 1Password / Bitwarden, rồi nhập mã 6 số để kích hoạt.</div>
     <div class="qr">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>
     <code>${esc(secret)}</code>
-    <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Mã 6 số" required style="margin-bottom:12px">
+    <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="Mã 6 số" required style="margin-bottom:12px">
     <div class="row" style="justify-content:flex-end"><button type="button" id="no">Huỷ</button><button class="primary">Kích hoạt</button></div></form>`
   dlg.querySelector<HTMLElement>('#no')!.onclick = () => dlg.close()
   dlg.querySelector<HTMLFormElement>('#tf')!.onsubmit = async (e) => {

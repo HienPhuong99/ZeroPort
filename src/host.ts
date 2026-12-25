@@ -337,7 +337,9 @@ async function checkOtp(s: Session, file: RTCDataChannel, code: string) {
   if (step < 0) {
     otpFails.push(now)
     if (++s.otp!.tries >= 5) return end(s)
-    return tell(s, { t: 'otp', bad: 1 })
+    // Typical right after switching 2FA on: the app still shows the code that was just used for it.
+    const used = (await verifyTotp(cfg.totp.secret, code)) >= 0
+    return tell(s, { t: 'otp', bad: 1, ...(used ? { msg: 'Mã này đã được dùng — chờ mã kế tiếp rồi nhập lại' } : {}) })
   }
   cfg.totp.last = step
   s.otp = undefined
@@ -431,8 +433,8 @@ const handlers: Record<string, (s: Session, m: Ctl) => unknown> = {
     tellAll({ t: 'state', ...privacy })
   },
   async term(s, m) {
-    if (m.open) { s.term = true; s.termOut = ''; await zp.termOpen(s.sid) } // flag first: input sent right behind `open` must not be dropped
-    else if (m.close) { zp.termClose(s.sid); s.term = false }
+    if (m.open) { s.term = true; s.termOut = ''; s.termExit = undefined; await zp.termOpen(s.sid) } // flag first: input sent right behind `open` must not be dropped
+    else if (m.close) { zp.termClose(s.sid); s.term = false; s.termOut = ''; s.termExit = undefined }
     else if (s.term && typeof m.s === 'string') zp.termWrite(s.sid, m.s.slice(0, 64_000))
   },
   async wol(s, m) {
