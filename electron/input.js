@@ -142,7 +142,7 @@ export function createMacInjector(opts = {}) {
       }
       case 'mw': {
         const ev = scrollEv(null, 0, 2, Math.round(-fin(m.dy)), Math.round(-fin(m.dx)), 0)
-        if (ev) post(ev)
+        if (ev) { setFlags(ev, flags); post(ev) }
         break
       }
       case 'k': {
