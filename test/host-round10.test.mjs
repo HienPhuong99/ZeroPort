@@ -178,3 +178,33 @@ test('a TV that stays away for 30 s ends the cast; one that streams or comes bac
 })
 
 test.after(() => setTimeout(() => process.exit(), 50))
+
+test('a capture that somebody else got running meanwhile is used for those still on the dead one, not replaced', async () => {
+  const media = navigator.mediaDevices, good = media.getDisplayMedia, origWarn = console.warn
+  console.warn = () => {}
+  try {
+    const v1 = await pairAndAuth('viewer-1')
+    await h.castTo('tv')
+    media.getDisplayMedia = async () => { throw new Error('no screen') }
+    const dead = streams.at(-1).getVideoTracks()[0]
+    dead.stop()
+    dead.onended()
+    await sleep(1300) // the first attempt failed, the next one is 5 s away
+    media.getDisplayMedia = good
+    const v2 = await pairAndAuth('viewer-2')
+    await h.castTo('tv')
+    const n = streams.length, casts = castStarts.length, now = streams.at(-1)
+    for (let k = 0; k < 70 && v1.pc.senders[0].track.streamId !== now.id; k++) await sleep(100)
+    await sleep(100)
+    assert.equal(v1.pc.senders[0].track.streamId, now.id)
+    assert.equal(v2.pc.senders[0].track.streamId, now.id)
+    assert.ok(now.getTracks().every((t) => t.readyState === 'live'))
+    assert.deepEqual([streams.length, castStarts.length], [n, casts])
+    await h.castStop()
+    await v1.bye()
+    await v2.bye()
+  } finally {
+    media.getDisplayMedia = good
+    console.warn = origWarn
+  }
+})

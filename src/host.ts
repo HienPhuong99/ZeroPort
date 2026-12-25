@@ -42,6 +42,8 @@ interface Session {
   q: Quality
   /** Own copy of the capture track of an AV1 viewer; see attachMedia. */
   copy?: MediaStreamTrack
+  /** The capture `video` shows; another one than `capture` means a dead or old picture. */
+  src?: MediaStream
 }
 /** One viewer's picture settings; it outlives a display switch. */
 interface Quality { kbps?: number; fps?: number; scale?: number; smooth?: boolean }
@@ -539,18 +541,20 @@ async function grab() {
   }).catch(() => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60 } } })) // no system audio available
 }
 
+const live = () => capture?.getVideoTracks()[0].readyState === 'live'
 const stopAll = (c: MediaStream | null) => c?.getTracks().forEach((t) => t.stop())
 
 let recoverTimer: ReturnType<typeof setTimeout> | undefined
 /** Moves the viewers to a new capture, trying until there is one (a display may take a while to come back) or nobody is left. */
-function recover(ms: number) {
+function recover(ms: number, dead?: MediaStream) {
   clearTimeout(recoverTimer)
   recoverTimer = setTimeout(() => {
     if (!sessions.size && !tv) return
-    recapture().then(async () => tellAll({ t: 'state', ...(await zp.displays()) })).catch((e) => {
+    if (moving) return recover(5000, dead) // somebody is switching the display just now: look again when that is over
+    recapture(!!dead && dead === capture).then(async () => tellAll({ t: 'state', ...(await zp.displays()) })).catch((e) => {
       console.warn('recapture', e)
       if (ms < 5000) tellAll({ t: 'note', ms: 8000, s: 'Máy chủ mất hình — đang thử lấy lại…' })
-      recover(5000)
+      recover(5000, dead)
     })
   }, ms)
 }
@@ -559,13 +563,13 @@ let grabbing: Promise<MediaStream> | null = null
 /** Starts a new capture as the shared one. Callers that overlap get the same one: a second would never be stopped. */
 const grabShared = () => (grabbing ??= grab().then((c) => {
   // The display was unplugged or its driver restarted. Delayed, so a capture that keeps dying cannot spin.
-  c.getVideoTracks()[0].onended = () => recover(1000)
+  c.getVideoTracks()[0].onended = () => recover(1000, c)
   return (capture = c)
 }).finally(() => { grabbing = null }))
 
 /** The shared capture, started if there is none or if it died. After awaiting it, a caller nobody needs any more calls releaseCapture. */
 async function acquire() {
-  if (capture?.getVideoTracks()[0].readyState === 'live') return capture
+  if (live()) return capture!
   stopAll(capture)
   return grabShared()
 }
@@ -630,7 +634,7 @@ export async function castStop() {
   await zp.castStop()
 }
 
-let rec: { id: number; stop(): void } | null = null
+let rec: { id: number; src: MediaStream; stop(): void } | null = null
 /** The recording the TV currently wants; an older record() still waiting on capture/play gives up. */
 let wantRec = 0
 /** H.264 in fragmented MP4 is what DLNA TVs play; AAC audio when the platform can encode it. */
@@ -684,7 +688,7 @@ async function record(id: number) {
       if (tv) void castStop().catch(() => {})
     }
     r.start(250)
-    rec = { id, stop() { r.state !== 'inactive' && r.stop(); cleanup() } }
+    rec = { id, src, stop() { r.state !== 'inactive' && r.stop(); cleanup() } }
   } catch (err) {
     cleanup()
     if (rec?.id === id) rec = null
@@ -721,21 +725,27 @@ async function attachMedia(s: Session) {
     s.copy.contentHint = 'detail'
   }
   await s.video.replaceTrack(s.copy ?? vt)
+  s.src = src
   if (!sessions.has(s.sid)) return releaseCapture()
   if (at && at.readyState === 'live') await s.audio.replaceTrack(at)
   if (!sessions.has(s.sid)) return releaseCapture()
   await tune(s)
 }
 
-async function recapture() {
-  await grabbing?.catch(() => {}) // one already starting may still show the previous display
-  const old = capture
-  if ((await grabShared()) === old) return
-  for (const s of authed()) await attachMedia(s).catch((e) => console.warn('attachMedia', e))
-  stopAll(old)
-  releaseCapture() // everybody may have left meanwhile
-  // A recording cannot switch tracks mid-stream: hand the TV a fresh stream of the new display.
-  if (tv) await castTo(tv.id).catch((e) => console.warn('recast', e))
+let moving = 0
+/** Moves everybody to a new capture. Without `fresh`, one that somebody else got running meanwhile will do. */
+async function recapture(fresh = true) {
+  moving++
+  try {
+    await grabbing?.catch(() => {}) // one already starting may still show the previous display
+    const old = capture
+    if (fresh || !live()) await grabShared()
+    for (const s of authed()) if (s.src !== capture) await attachMedia(s).catch((e) => console.warn('attachMedia', e))
+    if (old !== capture) stopAll(old)
+    releaseCapture() // everybody may have left meanwhile
+    // A recording cannot switch tracks mid-stream: hand the TV a fresh stream of the new display.
+    if (tv && (old !== capture || rec && rec.src !== capture)) await castTo(tv.id).catch((e) => console.warn('recast', e))
+  } finally { moving-- }
 }
 
 /** Bitrate/fps/sharpness of one viewer's stream. `smooth` favours frame rate over resolution. */
