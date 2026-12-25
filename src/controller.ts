@@ -32,7 +32,7 @@ export function connect(host: HostEntry, on: Events): Remote {
   sig.lan(host.devId, host.lan)
   let pc: RTCPeerConnection | null = null
   let ctl: RTCDataChannel | null = null, mv: RTCDataChannel | null = null
-  let sid = '', closed = false, authed = false, tries = 0, otpWait = false, otpSent = false
+  let sid = '', closed = false, authed = false, tries = 0, otpWait = false, otpSent = false, otpNote = ''
   let retry: ReturnType<typeof setTimeout> | undefined
   let discTimer: ReturnType<typeof setTimeout> | undefined
   let pendingIce: RTCIceCandidateInit[] = []
@@ -54,6 +54,12 @@ export function connect(host: HostEntry, on: Events): Remote {
     void sendFor(sid, 'hello', { ts: Date.now() })
     // No offer (host offline / asleep / signaling down) or no connection: try again with backoff.
     retry = setTimeout(() => dial('offline'), Math.min(4000 + tries++ * 2000, 15_000))
+  }
+
+  /** The host ended the session of the 2FA prompt (5 wrong codes, or no answer for 3 minutes): ask again, and say so. */
+  function askAgain() {
+    otpNote = 'Máy chủ đã đóng lượt nhập trước — nhập mã đang hiện trong ứng dụng xác thực.'
+    dial('offline')
   }
 
   function teardown() {
@@ -107,7 +113,11 @@ export function connect(host: HostEntry, on: Events): Remote {
         if (stale()) return
         void Promise.resolve().then(() => onCtl(JSON.parse(e.data), p, mySid)).catch(console.error)
       }
-      channel.onclose = () => { if (!stale() && ((authed && !otpWait) || otpSent)) dial('offline') }
+      channel.onclose = () => {
+        if (stale()) return
+        if (otpSent) askAgain()
+        else if (authed && !otpWait) dial('offline')
+      }
     }
     p.onconnectionstatechange = () => {
       if (stale()) return
@@ -165,7 +175,8 @@ export function connect(host: HostEntry, on: Events): Remote {
       tries = 0
       clearTimeout(retry)
       otpWait = !!m.otp
-      on.state(otpWait ? 'otp' : 'connected')
+      on.state(otpWait ? 'otp' : 'connected', otpWait && otpNote ? otpNote : undefined)
+      otpNote = ''
     } else if (m.t === 'otp' && otpWait) {
       otpSent = false
       if (m.ok) { otpWait = false; on.state('connected') }
@@ -188,7 +199,12 @@ export function connect(host: HostEntry, on: Events): Remote {
   return {
     send: (m) => { if (authed && !otpWait && ctl?.readyState === 'open') ctl.send(JSON.stringify(m)) },
     move: (m) => { if (authed && !otpWait && mv?.readyState === 'open') mv.send(JSON.stringify(m)) },
-    otp: (code) => { if (otpWait && ctl?.readyState === 'open') { otpSent = true; ctl.send(JSON.stringify({ t: 'otp', code })) } },
+    otp: (code) => {
+      if (!otpWait) return
+      if (ctl?.readyState !== 'open') return askAgain()
+      otpSent = true
+      ctl.send(JSON.stringify({ t: 'otp', code }))
+    },
     pc: () => pc,
     close,
   }
