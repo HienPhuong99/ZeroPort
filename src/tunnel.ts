@@ -1,12 +1,10 @@
 // Framed TCP-over-DataChannel multiplexor (P2, controller Electron ↔ host).
 // Wire format: [type:1][connId:u32be][payload...]. Types: 1=OPEN(u16be port), 2=DATA, 3=CLOSE,
 // 4=ACK(u32be: DATA bytes the program at the other end has taken). Versions up to 0.2.5 ignore ACK and never send it.
-import { drained } from './files.ts'
+import { drained, HIGH } from './files.ts'
 
 export const T_OPEN = 1, T_DATA = 2, T_CLOSE = 3, T_ACK = 4
 const CHUNK = 16 * 1024
-// A data channel throws (and the bytes are gone) once ~16 MB is queued, which would silently corrupt a TCP stream.
-const HIGH = 4 << 20
 /** Bytes one connection may have on the way: beyond this the sender stops reading its socket until the far program catches up. */
 const WINDOW = 16 << 20
 /** ACKs are sent in lumps of this size: one per DATA frame crowds the channel and slows the transfer it is meant to help. */
