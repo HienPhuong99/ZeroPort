@@ -234,7 +234,9 @@ function wire(map, key, sock, id, emit) {
 }
 export const tcpAck = (sid, id) => { const k = `${sid}:${id}`; (tcpHostConns.get(k) ?? tcpCtlConns.get(k))?.resume() }
 
-export const TCP_MAX_BUF = 16 << 20
+// Last-resort safety fuse so a permanently dead local reader cannot exhaust memory;
+// high enough (256 MiB) that legitimate LAN bursts survive short consumer pauses.
+export const TCP_MAX_BUF = 256 << 20
 
 function safeTcpSend(map, key, buf) {
   const sock = map.get(key)
