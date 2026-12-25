@@ -1,5 +1,7 @@
 package io.github.hienphuong99.zeroport;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.net.Uri;
@@ -18,10 +20,12 @@ import java.io.OutputStream;
 
 public class MainActivity extends BridgeActivity {
     private final SaveSinkRegistry registry = new SaveSinkRegistry();
+    private ClipboardManager clipboard;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        clipboard = getSystemService(ClipboardManager.class);
         if (bridge != null && bridge.getWebView() != null) {
             bridge.getWebView().addJavascriptInterface(new SaveBridge(), "zpAndroid");
         }
@@ -48,6 +52,21 @@ public class MainActivity extends BridgeActivity {
     }
 
     private final class SaveBridge {
+        /** WebView refuses navigator.clipboard.readText(). Null when Android would not tell either (not the focused app). */
+        @JavascriptInterface
+        public String clipRead() {
+            try {
+                if (!hasWindowFocus()) {
+                    return null;
+                }
+                ClipData clip = clipboard.getPrimaryClip();
+                CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+                return text == null ? "" : text.toString();
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
         @JavascriptInterface
         public int saveOpen(String name, String mime) {
             return registry.open(name, mime, (clean, type) -> {

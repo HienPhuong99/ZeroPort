@@ -290,3 +290,24 @@ test('pc.getStats() rejection is handled and post-close resolution does not upda
   await pending
   assert.equal(els['#stats'].textContent, '')
 })
+
+test('the Android app reads the clipboard through its own bridge, the browser one refuses', async () => {
+  reset()
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { readText: async () => { throw new Error('NotAllowedError') } } })
+  let clip = 'từ điện thoại'
+  window.zpAndroid = { clipRead: () => clip }
+  try {
+    openSession({ hostId: 'h1', devId: 'd1', name: 'Host', lan: [], macs: [] }, () => {})
+    menuDo('clipUp')
+    await flush()
+    assert.deepEqual(sent.filter((m) => m.t === 'clip'), [{ t: 'clip', s: 'từ điện thoại' }])
+    clip = undefined // not the focused app: a Java null
+    menuDo('clipUp')
+    await flush()
+    assert.match(els['#note'].textContent, /không cho đọc clipboard/)
+    barDo('close')
+  } finally {
+    delete window.zpAndroid
+    delete globalThis.navigator.clipboard
+  }
+})
