@@ -27,10 +27,12 @@ export function start(onEnvelope, onTv) {
   server.headersTimeout = 10_000
   server.requestTimeout = 0 // SSE and TV streams stay open
   // 47800 when free, so a controller's saved address stays valid across restarts; any port otherwise (second instance).
+  const srv = server
   return new Promise((resolve) => {
-    server.once('error', () => server.listen(0, () => resolve((port = server.address().port))))
-    server.listen(PORT, () => resolve((port = PORT)))
-  }).then((p) => { server.on('error', (e) => console.warn('lan', e)); return p })
+    srv.once('listening', () => resolve((port = srv.address().port)))
+    srv.once('error', () => srv.listen(0))
+    srv.listen(PORT)
+  }).then((p) => { srv.on('error', (e) => console.warn('lan', e)); return p })
 }
 
 function post(req, res, onEnvelope) {
@@ -91,4 +93,4 @@ export function addrs() {
 
 export const listening = () => port
 
-export function stop() { server?.close(); for (const s of subs) drop(s) }
+export function stop() { server?.close(); server = null; port = 0; for (const s of subs) drop(s) }

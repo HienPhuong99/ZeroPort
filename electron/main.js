@@ -1,7 +1,7 @@
 // Electron main process: window + tray, screen-capture source selection, input injection, encrypted config.
 // The renderer (src/) does all networking and WebRTC; this process only does what a web page cannot.
 import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, session, desktopCapturer, screen, safeStorage, powerSaveBlocker, powerMonitor, clipboard, dialog, Notification } from 'electron'
-import { readFile, mkdir, open, unlink, stat } from 'node:fs/promises'
+import { readFile, mkdir, open, unlink } from 'node:fs/promises'
 import { join, dirname, basename, parse } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
@@ -29,7 +29,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(start)
 
 app.on('second-instance', () => { win?.show(); win?.focus() })
-app.on('before-quit', () => { quitting = true; void cast.stop(); lan.stop(); sys.privacy(false); sys.termCloseAll(); void sys.annotate({ close: true }); sys.tcpCloseAll() })
+app.on('before-quit', () => { quitting = true; void cast.stop(); lan.stop(); sys.privacy(false); sys.termCloseAll(); void sys.annotate({ close: true }); sys.tcpCloseAll(); void cleanupFiles() })
 app.on('window-all-closed', () => {}) // keep serving from the tray
 
 function start() {
@@ -45,7 +45,7 @@ function start() {
   else win.loadFile(join(dir, '../dist/index.html'))
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide() } })
   win.webContents.on('render-process-gone', () => {
-    void cast.stop(); sys.privacy(false); sys.termCloseAll(); void sys.annotate({ close: true }); sys.tcpCloseAll()
+    void cast.stop(); sys.privacy(false); sys.termCloseAll(); void sys.annotate({ close: true }); sys.tcpCloseAll(); void cleanupFiles()
     setSessions(0)
     // All networking lives in the page: without it this machine is unreachable until someone walks up to it.
     if (!quitting) setTimeout(() => { if (!quitting && !win.isDestroyed()) win.reload() }, 2000)
@@ -191,21 +191,38 @@ ipcMain.handle('file:write', async (e, id, chunk) => {
   if (!f) throw new Error('bad file id')
   await f.fh.write(Buffer.from(chunk))
 })
+async function cleanupFiles() {
+  for (const [id, f] of incoming) {
+    incoming.delete(id)
+    try { await f.fh.close() } catch {} finally { await unlink(f.path).catch(() => {}) }
+  }
+  for (const [id, fh] of outgoing) {
+    outgoing.delete(id)
+    await fh.close().catch(() => {})
+  }
+}
+
 ipcMain.handle('file:close', async (e, id, ok) => {
   const f = incoming.get(id)
   if (!mine(e) || !f) return
   incoming.delete(id)
-  await f.fh.close()
-  if (!ok) await unlink(f.path).catch(() => {}) // half a file is worse than none
+  try { await f.fh.close() } finally { if (!ok) await unlink(f.path).catch(() => {}) } // half a file is worse than none
   return f.path
 })
 ipcMain.handle('file:pick', async (e) => {
   if (!mine(e)) return []
   const { filePaths } = await dialog.showOpenDialog({ title: 'ZeroPort — chọn tệp để gửi', properties: ['openFile', 'multiSelections'] })
   return Promise.all(filePaths.map(async (path) => {
-    const id = ++nextId
-    outgoing.set(id, await open(path, 'r'))
-    return { id, name: basename(path), size: (await stat(path)).size }
+    const fh = await open(path, 'r')
+    try {
+      const size = (await fh.stat()).size
+      const id = ++nextId
+      outgoing.set(id, fh)
+      return { id, name: basename(path), size }
+    } catch (err) {
+      await fh.close().catch(() => {})
+      throw err
+    }
   }))
 })
 ipcMain.handle('file:read', async (e, id, offset, length) => {
@@ -216,7 +233,13 @@ ipcMain.handle('file:read', async (e, id, offset, length) => {
   const { bytesRead } = await fh.read(buf, 0, length, offset)
   return buf.subarray(0, bytesRead)
 })
-ipcMain.handle('file:done', async (e, id) => { if (mine(e)) { await outgoing.get(id)?.close(); outgoing.delete(id) } })
+ipcMain.handle('file:done', async (e, id) => {
+  if (!mine(e)) return
+  const fh = outgoing.get(id)
+  if (!fh) return
+  outgoing.delete(id)
+  await fh.close().catch(() => {})
+})
 
 // ---- M4: power, system info, privacy, shell, Wake-on-LAN (electron/system.js) ------------------
 const guard = (fn) => (e, ...a) => { if (!mine(e)) throw new Error('denied'); return fn(...a) }
