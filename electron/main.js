@@ -19,7 +19,7 @@ const hidden = process.argv.includes('--hidden')
 const profile = process.argv.find((a) => a.startsWith('--profile='))?.slice(10)
 if (profile) app.setPath('userData', join(app.getPath('userData'), `profile-${profile}`))
 
-let win, tray, quitting = false, selected = '', rect = null, awake = -1
+let win, tray, quitting = false, selected = '', rect = null, awake = -1, suspendBlocker = -1
 
 // Real LAN addresses in ICE candidates instead of mDNS names: with no Internet there is no STUN, and a phone may not
 // resolve .local names, so a plain host candidate is the only way the two can find each other.
@@ -28,8 +28,16 @@ app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns')
 if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(start)
 
-app.on('second-instance', () => { win?.show(); win?.focus() })
-app.on('before-quit', () => { quitting = true; void cast.stop(); lan.stop(); sys.privacy(false); sys.termCloseAll(); void sys.annotate({ close: true }); sys.tcpCloseAll(); void cleanupFiles() })
+app.on('second-instance', () => { if (win && !win.isDestroyed()) { win.show(); win.focus() } })
+app.on('before-quit', () => {
+  quitting = true
+  // Explicitly remove the OS tray icon (Shell_NotifyIcon NIM_DELETE on Windows) so fast shutdown leaves no ghost icon.
+  if (tray && !tray.isDestroyed()) tray.destroy()
+  tray = null
+  setSessions(0)
+  if (suspendBlocker >= 0) { powerSaveBlocker.stop(suspendBlocker); suspendBlocker = -1 }
+  void cast.stop(); lan.stop(); sys.privacy(false); sys.termCloseAll(); void sys.annotate({ close: true }); sys.tcpCloseAll(); void cleanupFiles()
+})
 app.on('window-all-closed', () => {}) // keep serving from the tray
 
 function start() {
@@ -70,11 +78,11 @@ function start() {
   tray = new Tray(nativeImage.createFromPath(join(dir, 'icon.png')).resize({ width: 16, height: 16 }))
   tray.setToolTip('ZeroPort')
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Mở ZeroPort', click: () => win.show() },
+    { label: 'Mở ZeroPort', click: () => { if (win && !win.isDestroyed()) win.show() } },
     { type: 'separator' },
     { label: 'Thoát', click: () => app.quit() },
   ]))
-  tray.on('click', () => win.show())
+  tray.on('click', () => { if (win && !win.isDestroyed()) win.show() })
 
   const ses = session.defaultSession
   const hostPerms = new Set(['media', 'display-capture'])
@@ -92,8 +100,8 @@ function start() {
     }
   })
 
-  void lan.start((env) => win?.webContents.send('lan', env), cast.serve)
-  powerSaveBlocker.start('prevent-app-suspension') // a sleeping host is an unreachable host
+  void lan.start((env) => { if (win && !win.isDestroyed()) win.webContents.send('lan', env) }, cast.serve)
+  suspendBlocker = powerSaveBlocker.start('prevent-app-suspension') // a sleeping host is an unreachable host
   screen.on('display-metrics-changed', () => { rect = null })
   screen.on('display-removed', (_e, d) => {
     rect = null
@@ -101,8 +109,8 @@ function start() {
     if (String(d.id) === selected) selected = String(screen.getPrimaryDisplay().id)
   })
   // The lock screen lives on a desktop this process cannot capture or control; tell viewers why the picture froze.
-  powerMonitor.on('lock-screen', () => win.webContents.send('locked', true))
-  powerMonitor.on('unlock-screen', () => win.webContents.send('locked', false))
+  powerMonitor.on('lock-screen', () => { if (win && !win.isDestroyed()) win.webContents.send('locked', true) })
+  powerMonitor.on('unlock-screen', () => { if (win && !win.isDestroyed()) win.webContents.send('locked', false) })
 }
 
 // Bounds of the shared display in the units the OS input APIs want (see electron/input.js).
@@ -122,7 +130,7 @@ ipcMain.on('input', (e, m) => {
 
 ipcMain.on('sessions', (e, n) => { if (mine(e)) setSessions(n) })
 function setSessions(n) {
-  tray?.setToolTip(n ? `ZeroPort — đang được điều khiển (${n})` : 'ZeroPort')
+  if (tray && !tray.isDestroyed()) tray.setToolTip(n ? `ZeroPort — đang được điều khiển (${n})` : 'ZeroPort')
   // Capture returns black frames once the display sleeps, so keep it on while someone is connected.
   if (n && awake < 0) awake = powerSaveBlocker.start('prevent-display-sleep')
   if (!n && awake >= 0) { powerSaveBlocker.stop(awake); awake = -1 }
