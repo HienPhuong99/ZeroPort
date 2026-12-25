@@ -15,6 +15,7 @@ import * as cast from './cast.js'
 const dir = dirname(fileURLToPath(import.meta.url))
 const dev = process.argv.includes('--dev')
 const hidden = process.argv.includes('--hidden')
+const noTray = process.argv.includes('--no-tray')
 // A second profile lets two instances run side by side on one machine (testing host + controller).
 const profile = process.argv.find((a) => a.startsWith('--profile='))?.slice(10)
 if (profile) app.setPath('userData', join(app.getPath('userData'), `profile-${profile}`))
@@ -51,6 +52,8 @@ app.on('before-quit', () => {
   void cast.stop(); lan.stop(); sys.privacy(false); sys.termCloseAll(); void sys.annotate({ close: true }); sys.tcpCloseAll(); void cleanupFiles()
 })
 app.on('window-all-closed', () => {}) // keep serving from the tray
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => app.quit())
+process.on('disconnect', () => app.quit())
 
 function start() {
   selected = String(screen.getPrimaryDisplay().id)
@@ -87,14 +90,16 @@ function start() {
   })
   win.webContents.on('will-navigate', (e) => e.preventDefault()) // local UI only, never remote content
 
-  tray = new Tray(nativeImage.createFromPath(join(dir, 'icon.png')).resize({ width: 16, height: 16 }))
-  tray.setToolTip('ZeroPort')
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Mở ZeroPort', click: () => { if (win && !win.isDestroyed()) win.show() } },
-    { type: 'separator' },
-    { label: 'Thoát', click: () => app.quit() },
-  ]))
-  tray.on('click', () => { if (win && !win.isDestroyed()) win.show() })
+  if (!noTray) {
+    tray = new Tray(nativeImage.createFromPath(join(dir, 'icon.png')).resize({ width: 16, height: 16 }))
+    tray.setToolTip('ZeroPort')
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Mở ZeroPort', click: () => { if (win && !win.isDestroyed()) win.show() } },
+      { type: 'separator' },
+      { label: 'Thoát', click: () => app.quit() },
+    ]))
+    tray.on('click', () => { if (win && !win.isDestroyed()) win.show() })
+  }
 
   const ses = session.defaultSession
   const hostPerms = new Set(['media', 'display-capture'])

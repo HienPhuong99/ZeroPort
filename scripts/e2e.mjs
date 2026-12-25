@@ -17,7 +17,7 @@ const procs = []
 const launch = (profile, port, ...extra) => {
   // ZP_BIN=release/win-unpacked/ZeroPort.exe tests the packaged app instead of the source tree.
   const bin = process.env.ZP_BIN
-  const p = spawn(bin ?? electron, [...(bin ? [] : ['.']), `--profile=${profile}`, `--remote-debugging-port=${port}`, ...extra], { stdio: 'inherit' })
+  const p = spawn(bin ?? electron, [...(bin ? [] : ['.']), `--profile=${profile}`, `--remote-debugging-port=${port}`, '--no-tray', ...extra], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] })
   procs.push(p)
   return attach(port)
 }
@@ -269,5 +269,9 @@ try {
   await lctl(`document.querySelector('[data-a=close]').click()`)
   console.log('E2E OK')
 } finally {
-  for (const p of procs) p.kill()
+  await Promise.all(procs.map(async (p) => {
+    if (p.connected) p.disconnect()
+    for (let i = 0; i < 50 && p.exitCode === null; i++) await sleep(100)
+    if (p.exitCode === null) p.kill()
+  }))
 }

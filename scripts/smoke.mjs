@@ -22,7 +22,7 @@ app.setPath('downloads', ${JSON.stringify(data)})
 process.on('disconnect', () => app.quit())`)
 
 async function launch(profile, port) {
-  const p = spawn(electron, ['-r', preload, app, `--user-data-dir=${data}`, `--profile=${profile}`, `--remote-debugging-port=${port}`, '--hidden',
+  const p = spawn(electron, ['-r', preload, app, `--user-data-dir=${data}`, `--profile=${profile}`, `--remote-debugging-port=${port}`, '--hidden', '--no-tray',
     '--host-resolver-rules=MAP *.supabase.co ~NOTFOUND, MAP stun.* ~NOTFOUND'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
   procs.push(p)
   let page
