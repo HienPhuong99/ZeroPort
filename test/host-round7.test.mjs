@@ -141,4 +141,37 @@ test('castTo(tv2) failing while tv1 was active clears stale castInfo(), notifies
   assert.equal(live(), 0, 'capture must be released when switching fails')
 })
 
+test('recapture() failing recast after user switches to tv2 does not stop tv2', async () => {
+  const origWarn = console.warn
+  console.warn = () => {}
+  let startCount = 0, rejectRecast
+  castStopImpl = async () => {}
+  castStopCalls = 0
+  castStartImpl = (id) => {
+    startCount++
+    if (startCount === 1) return Promise.resolve(`TV-${id}`)
+    if (startCount === 2) return new Promise((_res, rej) => { rejectRecast = rej })
+    // Real electron/cast.js behavior: newer castTo(tv2) supersedes pending recast(tv1).
+    rejectRecast?.(new Error('Đã huỷ'))
+    return Promise.resolve(`TV-${id}`)
+  }
+  try {
+    await h.castTo('tv1')
+    assert.deepEqual(h.castInfo(), { id: 'tv1', name: 'TV-tv1' })
+    // Trigger recapture() via display track ending (1 s debounce in grabShared()).
+    streams.at(-1).getVideoTracks()[0].onended()
+    await until(() => startCount === 2 && typeof rejectRecast === 'function', 'recast started')
+    await h.castTo('tv2')
+    await sleep(40)
+    assert.deepEqual(h.castInfo(), { id: 'tv2', name: 'TV-tv2' }, 'tv2 must remain active when superseded recast rejects')
+    assert.equal(castStopCalls, 0, 'recapture catch must not call zp.castStop()')
+    assert.equal(live(), 1, 'capture must remain live for tv2')
+    await h.castStop()
+    assert.equal(h.castInfo(), null)
+    assert.equal(live(), 0)
+  } finally {
+    console.warn = origWarn
+  }
+})
+
 test.after(() => setTimeout(() => process.exit(), 50))

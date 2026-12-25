@@ -615,7 +615,7 @@ async function recapture() {
   stopAll(old)
   releaseCapture() // everybody may have left meanwhile
   // A recording cannot switch tracks mid-stream: hand the TV a fresh stream of the new display.
-  if (tv) await castTo(tv.id).catch((e) => { console.warn('recast', e); void castStop() })
+  if (tv) await castTo(tv.id).catch((e) => console.warn('recast', e))
 }
 
 /** Bitrate/fps/sharpness of one viewer's stream. `smooth` favours frame rate over resolution. */
