@@ -38,7 +38,7 @@ jobs:
   # Type check, unit tests and web build on macOS (Apple Silicon).
   # scripts/smoke.mjs needs macOS Screen Recording (TCC) permission, which headless GitHub runners do not grant.
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
