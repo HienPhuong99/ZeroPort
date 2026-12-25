@@ -303,3 +303,16 @@ test('a press says where it happens, except when only the host knows', () => {
   assert.deepEqual(direct, [{ d: 1, x: 0.7, y: 0.8 }, { d: 0, x: 0.7, y: 0.8 }])
   assert.deepEqual(trackpad, [{ d: 1, x: undefined, y: undefined }, { d: 0, x: undefined, y: undefined }])
 })
+
+test('letters and backspaces from an input tool such as Unikey reach the host', async () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+  const press = (keyCode, code, key, target = { closest: () => null }) => { for (const t of ['keydown', 'keyup']) for (const fn of winListeners.get(t)) fn({ keyCode, code, key, target, preventDefault() {} }) }
+  lastSent = []
+  press(69, 'KeyE', 'e'); press(8, '', 'Backspace'); press(231, '', 'ê'); press(231, 'KeyW', 'đ')
+  press(231, 'KeyW', 'x', els['#kb']) // the hidden text field reports this one itself
+  await flush(10)
+  const sent = lastSent.filter((m) => m.t === 'k' || m.t === 'tx').map((m) => (m.t === 'tx' ? m.s : m.c + (m.d ? '+' : '-'))).join(' ')
+  barDo('close')
+  assert.equal(sent, 'KeyE+ KeyE- Backspace+ Backspace- ê đ')
+})
