@@ -395,7 +395,14 @@ async function admit(s: Session, file: RTCDataChannel) {
     onData: (id, bytes) => zp.tcpHostSend(s.sid, id, bytes),
     onClose: (id) => zp.tcpHostDrop(s.sid, id),
   })
-  await attachMedia(s)
+  // No permission to record the screen (macOS asks again after every update), no display…: say so and keep the session,
+  // files and the terminal still work. Ending it looked like a dead host to the viewer, which then retried for ever.
+  await attachMedia(s).catch((e) => {
+    console.warn('attachMedia', e)
+    tell(s, { t: 'note', ms: 20_000, s: zp.platform === 'darwin'
+      ? 'Máy chủ chưa quay được màn hình. Trên máy đó, mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Ghi màn hình, bật ZeroPort rồi mở lại ZeroPort.'
+      : `Máy chủ không quay được màn hình: ${e?.message ?? e}` })
+  })
   if (!sessions.has(s.sid)) return
   const [macs, lan, displays] = await Promise.all([zp.macs(), zp.lanAddrs(), zp.displays()])
   if (!sessions.has(s.sid)) return

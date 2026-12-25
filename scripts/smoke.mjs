@@ -131,6 +131,21 @@ try {
   assert.equal(await ctl(`document.querySelector('#app').inert`), true) // covered by the session: no Tab, no screen reader
   await ctl(`${click('#tclose')}; ${click('[data-a=close]')}`)
   assert.equal(await ctl(`document.querySelector('#app').inert`), false)
+
+  // the host may not record its screen: the session stays and says why; the picture is back once it may
+  await sleep(1000)
+  await host(`window.grab0 = navigator.mediaDevices.getDisplayMedia; navigator.mediaDevices.getDisplayMedia = async () => { throw new Error('no screen') }; 0`)
+  await ctl(click('[data-act=connect]'))
+  await ctl.until(`/quay được màn hình/.test(document.querySelector('#note')?.textContent)`, 'reason for no picture')
+  await sleep(1500)
+  assert.match(await ctl(`document.querySelector('#veil').innerText`), /Đang lấy hình/)
+  await host(`navigator.mediaDevices.getDisplayMedia = grab0; 0`)
+  await ctl(click('[data-a=close]'))
+  await sleep(1000)
+  await ctl(click('[data-act=connect]'))
+  await ctl.until(PICTURE, 'picture after the host may record again', 20000)
+  assert.equal(await ctl(`document.querySelector('#veil').hidden`), true)
+  await ctl(click('[data-a=close]'))
   await ctl(click('[data-act=rename]'))
   await ctl.until(`!!document.querySelector('#dlg input')`, 'rename dialog')
   await ctl(`${fill('#dlg input', 'Named PC')}; ${click('#dlg button.primary')}`)
