@@ -1,7 +1,8 @@
-// Remote shell output in src/host.ts on a slow link (bundled against fakes: no network, no screen).
+// Remote shell output on a slow link and the TOTP prompt in src/host.ts (bundled against fakes: no network, no screen).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'vite'
+import { totp, unbase32 } from '../src/totp.ts'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const until = async (fn, what) => { for (let i = 0; i < 200; i++) { if (fn()) return; await sleep(10) } throw new Error(`timed out: ${what}`) }
@@ -135,6 +136,21 @@ test('a flood of shell output waits for the link and ends with the last lines, t
   assert.ok(text.endsWith('the end>'), 'the end of the output must arrive')
   assert.ok(text.length <= 100_000)
   assert.deepEqual(m.at(-1), { t: 'term', exit: 7 })
+  await s.bye()
+})
+
+test('a TOTP code used a moment ago is refused with a reason, a wrong one without', async () => {
+  const secret = 'JBSWY3DPEHPK3PXP', step = Math.floor(Date.now() / 30_000)
+  h.hostCfg().totp = { secret, last: step + 1 }
+  const s = await (await pair('phone 2')).dial()
+  await s.auth()
+  const now = await totp(unbase32(secret), step)
+  s.say({ t: 'otp', code: now })
+  await until(() => s.got('otp').length === 1, 'first answer')
+  assert.match(s.got('otp')[0].msg, /đã được dùng/)
+  s.say({ t: 'otp', code: now === '000000' ? '000001' : '000000' })
+  await until(() => s.got('otp').length === 2, 'second answer')
+  assert.deepEqual(s.got('otp')[1], { t: 'otp', bad: 1 })
   await s.bye()
 })
 
