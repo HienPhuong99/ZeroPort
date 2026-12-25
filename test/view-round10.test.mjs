@@ -199,6 +199,19 @@ test('held mouse buttons are released on blur and mouse pointercancel', async ()
   barDo('close')
 })
 
+test('buttons pressed while another is held reach the host, which the browser reports as pointermove', async () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+  const ev = (type, button, buttons) => els['#stage'].dispatch(type, { pointerType: 'mouse', pointerId: 1, button, buttons, clientX: 100, clientY: 100 })
+  ev('pointerdown', 0, 1); ev('pointermove', 2, 3); ev('pointermove', -1, 3); ev('pointermove', 0, 2); ev('pointerup', 2, 0)
+  const sent = () => lastSent.filter((m) => m.t === 'mb').map((m) => `${m.b}${m.d ? '+' : '-'}`).join(' ')
+  assert.equal(sent(), '0+ 2+ 0- 2-')
+  lastSent = []
+  ev('pointerdown', 0, 1); dispatchWin('blur'); await flush(10); ev('pointermove', -1, 1); ev('pointerup', 0, 0)
+  assert.equal(sent(), '0+ 0-')
+  barDo('close')
+})
+
 test('pinch-zoom when two.dist is 0 does not produce NaN in video.style.transform', () => {
   reset()
   openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
