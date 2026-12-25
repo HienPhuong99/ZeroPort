@@ -59,7 +59,7 @@ let dlgGen = 0
 function ask(title: string, value = ''): Promise<string | null> {
   const dlg = document.getElementById('dlg') as HTMLDialogElement
   if (dlg.open) return Promise.resolve(null)
-  ++dlgGen
+  const gen = ++dlgGen
   dlg.innerHTML = `<form method="dialog"><strong>${esc(title)}</strong>
     <input type="text" name="v" value="${esc(value)}" style="margin:12px 0" autocomplete="off">
     <div class="row" style="justify-content:flex-end"><button type="button" id="no">Huỷ</button><button class="primary" value="ok">OK</button></div></form>`
@@ -68,7 +68,14 @@ function ask(title: string, value = ''): Promise<string | null> {
   dlg.returnValue = ''
   dlg.showModal()
   input.select()
-  return new Promise((res) => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok' ? input.value.trim() || null : null), { once: true }))
+  return new Promise((res) => {
+    let settled = false
+    const done = (v: string | null) => { if (!settled) { settled = true; res(v) } }
+    dlg.querySelector<HTMLFormElement>('form')!.onsubmit = (e: any) => {
+      if ((e?.submitter?.getAttribute?.('value') ?? dlg.returnValue) === 'ok') done(input.value.trim() || null)
+    }
+    dlg.addEventListener('close', () => done(gen === dlgGen && dlg.returnValue === 'ok' ? input.value.trim() || null : null), { once: true })
+  })
 }
 
 async function addPairing(text: string) {
@@ -227,21 +234,29 @@ async function showSettings() {
       if (!confirm('Tắt xác thực 2 lớp khi kết nối tới máy này?')) return
       await totpDisable()
       toast(saveFailed() ? 'Đã tắt xác thực 2 lớp — đang tự thử lưu lại xuống đĩa' : 'Đã tắt xác thực 2 lớp')
-      dlg.close('')
+      if (gen === dlgGen && dlg.open) dlg.close('')
     } else {
       dlg.close('')
       showTotp()
     }
   }
-  dlg.returnValue = ''
-  dlg.showModal()
-  dlg.addEventListener('close', async () => {
-    if (dlg.returnValue !== 'ok') return
+  let decided = false
+  const apply = async () => {
+    if (decided) return
+    decided = true
     try {
       await updateSettings(f.name.value.trim(), f.ice.value, f.lock.checked)
       await zp.autostartSet(f.auto.checked)
       toast(saveFailed() ? 'Đã áp dụng — đang tự thử lưu lại xuống đĩa' : 'Đã lưu')
     } catch (err: any) { toast(`Không lưu được: ${err?.message ?? err}`) }
+  }
+  dlg.querySelector<HTMLFormElement>('form')!.onsubmit = (e: any) => {
+    if ((e?.submitter?.getAttribute?.('value') ?? dlg.returnValue) === 'ok') void apply()
+  }
+  dlg.returnValue = ''
+  dlg.showModal()
+  dlg.addEventListener('close', () => {
+    if (gen === dlgGen && dlg.returnValue === 'ok') void apply()
   }, { once: true })
 }
 
@@ -261,13 +276,13 @@ async function showTvs() {
     : 'Không thấy TV nào. TV phải bật, cùng mạng với máy này, và bật chia sẻ/DLNA (Samsung: “Smart View”/“Chia sẻ nội dung”, LG: “Chia sẻ màn hình”/“DLNA”). Windows sẽ hỏi tường lửa lần đầu — chọn Cho phép.'
   box.querySelectorAll<HTMLElement>('[data-tv]').forEach((b) => (b.onclick = async () => {
     b.textContent = 'Đang gửi tới TV…'
-    try { await castTo(b.dataset.tv!); toast(`Đang chiếu lên ${castInfo()?.name}`); dlg.close() }
-    catch (err: any) { b.textContent = `Lỗi: ${err?.message ?? err}` }
+    try { await castTo(b.dataset.tv!); toast(`Đang chiếu lên ${castInfo()?.name}`); if (gen === dlgGen && dlg.open) dlg.close() }
+    catch (err: any) { if (gen === dlgGen) b.textContent = `Lỗi: ${err?.message ?? err}` }
   }))
 }
 
 function showTotp() {
-  ++dlgGen
+  const gen = ++dlgGen
   const { secret, uri } = totpBegin()
   const qr = qrcode(0, 'M')
   qr.addData(uri)
@@ -286,7 +301,7 @@ function showTotp() {
     const code = dlg.querySelector<HTMLInputElement>('input')!.value.trim()
     if (await totpEnable(secret, code)) {
       toast(saveFailed() ? 'Đã bật xác thực 2 lớp — đang tự thử lưu lại xuống đĩa' : 'Đã bật xác thực 2 lớp')
-      dlg.close()
+      if (gen === dlgGen && dlg.open) dlg.close()
     } else toast('Mã chưa đúng — kiểm tra lại đồng hồ hoặc nhập mã mới')
   }
   if (!dlg.open) dlg.showModal()
