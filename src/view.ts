@@ -98,6 +98,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   let displays: { id: string; label: string }[] = [], display = ''
   let trackpad = coarse
   let conn: ConnState = 'connecting', connDetail = '', hostLocked = false
+  let noAudio = false // older hosts do not say
   let files: ReturnType<typeof makeTransfer> | null = null
   let clipLast = '', clipRemote = ''
   let clipLocal = '', clipOwed = false // what this device's clipboard held when last seen; the host's newer text could not be written yet
@@ -198,6 +199,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
         }
         if (typeof m.locked === 'boolean') { hostLocked = m.locked; paintVeil() }
         if (typeof m.platform === 'string') platform = m.platform
+        if (typeof m.audio === 'boolean') noAudio = !m.audio
         if (typeof m.privacy === 'boolean' && m.privacy !== privacyOn) {
           privacyOn = m.privacy
           say(!privacyOn ? 'Đã tắt chế độ riêng tư'
@@ -883,7 +885,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     else if (a === 'menu' || a === 'quality' || a === 'screen' || a === 'more') showMenu(a)
     else if (a === 'kb') document.activeElement === kb ? kb.blur() : focusKb()
     else if (a === 'touch') { trackpad = !trackpad; b.textContent = trackpad ? 'Trackpad' : 'Chạm' }
-    else if (a === 'sound') { video.muted = !video.muted; b.innerHTML = video.muted ? I.muted : I.sound }
+    else if (a === 'sound') { video.muted = !video.muted; b.innerHTML = video.muted ? I.muted : I.sound; if (noAudio && !video.muted) say('Máy chủ không lấy được tiếng, thường do chưa có loa hay tai nghe. Cắm xong hãy ngắt rồi kết nối lại', 8000) }
     else if (a === 'stats') stats.hidden = !stats.hidden
     else if (a === 'full') void toggleFull()
     else if (a === 'close') close()

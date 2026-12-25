@@ -285,3 +285,18 @@ test('a recording that ended with the connection is not shown as still running',
     assert.doesNotMatch(els['#menu'].innerHTML, /Dừng ghi/)
   } finally { globalThis.MediaRecorder = before }
 })
+
+test('turning the sound on says so when the host has none, and only then', (t) => {
+  reset()
+  t.after(() => barDo('close'))
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+  els.video.muted = true
+  const on = () => { els['#note'].textContent = ''; barDo('sound'); return els['#note'].textContent }
+  assert.equal(on(), '') // an older host does not say
+  barDo('sound')
+  lastConnectOn.ctl({ t: 'state', audio: false })
+  assert.match(on(), /không lấy được tiếng/)
+  barDo('sound')
+  lastConnectOn.ctl({ t: 'state', audio: true })
+  assert.equal(on(), '')
+})
