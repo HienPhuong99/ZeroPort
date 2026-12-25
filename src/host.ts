@@ -491,16 +491,30 @@ function releaseCapture() {
 
 export const findTvs = (): Promise<{ id: string; name: string }[]> => zp.tvFind()
 
+let castGen = 0
 export async function castTo(id: string) {
+  const gen = ++castGen
   await acquire() // before the TV asks for the stream
-  const name: string = await zp.castStart(id).catch((e: unknown) => { releaseCapture(); throw e })
+  if (gen !== castGen) { releaseCapture(); throw new Error('Đã huỷ') }
+  let name: string
+  try {
+    name = await zp.castStart(id)
+  } catch (e) {
+    if (gen === castGen) {
+      // electron/cast.js start() already stopped any previous TV before failing.
+      if (tv) { tv = null; onChange(); tellAll({ t: 'tvs', tv }) }
+      releaseCapture()
+    }
+    throw e
+  }
+  if (gen !== castGen) { releaseCapture(); return }
   tv = { id, name }
   onChange()
   tellAll({ t: 'tvs', tv })
 }
 
 export async function castStop() {
-  await zp.castStop()
+  ++castGen
   tv = null
   rec?.stop()
   rec = null
@@ -508,6 +522,7 @@ export async function castStop() {
   releaseCapture()
   onChange()
   tellAll({ t: 'tvs', tv })
+  await zp.castStop()
 }
 
 let rec: { id: number; stop(): void } | null = null
@@ -558,7 +573,11 @@ async function record(id: number) {
     const r = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6_000_000, videoKeyFrameIntervalDuration: 1000 } as MediaRecorderOptions)
     let q = Promise.resolve() // chunks must reach the TV in order
     r.ondataavailable = (e) => { if (e.data.size) q = q.then(async () => zp.castData(id, new Uint8Array(await e.data.arrayBuffer()))).catch(() => {}) }
-    r.onerror = () => stopRecord(id)
+    r.onerror = () => {
+      if (wantRec !== id && rec?.id !== id) return
+      stopRecord(id)
+      if (tv) void castStop().catch(() => {})
+    }
     r.start(250)
     rec = { id, stop() { r.state !== 'inactive' && r.stop(); cleanup() } }
   } catch (err) {
