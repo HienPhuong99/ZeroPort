@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import os from 'node:os'
 
@@ -165,6 +165,17 @@ test('file:open sanitizes Windows multi-dot reserved names, trailing dots/spaces
   assert.ok(Buffer.byteLength(savedLong) <= 180, `expected <= 180 UTF-8 bytes, got ${Buffer.byteLength(savedLong)}`)
   assert.ok(savedLong.endsWith('.txt'))
   assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(savedLong), 'no lone surrogates')
+})
+
+test('file:pick names the file that cannot be opened and still hands over the others', async () => {
+  const { dialog } = globalThis.__zpMainR10Mock.electron, ev = { sender: winWebContents }
+  const good = join(tmpDl, 'good.txt')
+  await writeFile(good, 'abc')
+  dialog.showOpenDialog = async () => ({ filePaths: [good, join(tmpDl, 'gone.txt')] })
+  const [ok, bad] = await ipcHandlers.get('file:pick')(ev)
+  assert.deepEqual([ok.name, ok.size, bad.name, bad.id], ['good.txt', 3, 'gone.txt', undefined])
+  assert.match(bad.error, /ENOENT/)
+  await ipcHandlers.get('file:done')(ev, ok.id)
 })
 
 test.after(async () => {

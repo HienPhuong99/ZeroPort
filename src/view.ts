@@ -118,6 +118,14 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     clearTimeout(noteTimer)
     if (ms) noteTimer = window.setTimeout(() => (note.hidden = true), ms)
   }
+  let fails = '', failsUntil = 0
+  /** A file that failed: progress of the other files must not wipe the message before it can be read. */
+  function sayFail(text: string, ms = 8000) {
+    fails = Date.now() < failsUntil ? `${fails} · ${text}` : text
+    failsUntil = Date.now() + ms
+    say(fails, ms)
+  }
+  const sayProgress = (text: string, ms?: number) => { if (Date.now() >= failsUntil) say(text, ms) }
   function paintVeil() {
     const lockedNow = conn === 'connected' && hostLocked
     veil.hidden = conn === 'connected' && !hostLocked
@@ -158,9 +166,9 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
         (name) => openSink(name),
         (dir, name, done, size) => {
           const pct = size ? Math.floor((done / size) * 100) : 100
-          say(`${dir === 'up' ? '↑' : '↓'} ${name} ${pct}%${done >= size && dir === 'down' ? ' — đã lưu' : ''}`, done >= size ? 4000 : 0)
+          sayProgress(`${dir === 'up' ? '↑' : '↓'} ${name} ${pct}%${done >= size && dir === 'down' ? ' — đã lưu' : ''}`, done >= size ? 4000 : 0)
         },
-        (name) => say(name ? `↓ ${name} — lưu thất bại` : '↓ Nhận tệp thất bại', 5000),
+        (name) => sayFail(name ? `↓ ${name} — lưu thất bại` : '↓ Nhận tệp thất bại'),
       )
     },
     tcp(ch) {
@@ -196,8 +204,11 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       } else if (m.t === 'clip') {
         clipLast = clipRemote = String(m.s)
         void takeClip()
-      } else if (m.t === 'xfer' && m.dir === 'up' && m.done >= m.size) say(`✓ ${m.name} đã tới máy chủ (Downloads/ZeroPort)`)
-      else if (m.t === 'note') say(String(m.s), typeof m.ms === 'number' ? Math.min(30_000, Math.max(1000, m.ms)) : 4000)
+      } else if (m.t === 'xfer' && m.dir === 'up' && m.done >= m.size) sayProgress(`✓ ${m.name} đã tới máy chủ (Downloads/ZeroPort)`)
+      else if (m.t === 'note') {
+        const ms = typeof m.ms === 'number' ? Math.min(30_000, Math.max(1000, m.ms)) : 4000
+        ms >= 10_000 ? sayFail(String(m.s), ms) : say(String(m.s), ms) // the host gives file errors 10 s
+      }
       else if (m.t === 'sysinfo') showInfo(m)
       else if (m.t === 'term') termOut(m)
       else if (m.t === 'tvs') tvs(m)
@@ -445,7 +456,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   // ---- files, screenshot, recording ----------------------------------------------------------------
   function upload(list: FileList | null | undefined) {
     if (!files) return say('Chưa kết nối xong')
-    for (const f of list ?? []) void files.send(f.name, f.size, (o, n) => f.slice(o, o + n).arrayBuffer()).catch(() => say(`Gửi ${f.name} thất bại`))
+    for (const f of list ?? []) void files.send(f.name, f.size, (o, n) => f.slice(o, o + n).arrayBuffer()).catch(() => sayFail(`Gửi ${f.name} thất bại`))
   }
   pick.addEventListener('change', () => { upload(pick.files); pick.value = '' }, sig)
   stage.addEventListener('dragover', (e) => e.preventDefault(), sig)

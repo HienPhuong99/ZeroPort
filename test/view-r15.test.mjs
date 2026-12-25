@@ -249,3 +249,17 @@ test('queued close event from previous panel does not cancel a new sysinfo reque
 
   barDo('close')
 })
+
+test('progress of other files does not wipe the message about a file that failed', () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+  const text = () => els['#note'].textContent, up = (name) => lastConnectOn.ctl({ t: 'xfer', dir: 'up', name, done: 5, size: 5 })
+  up('a.txt')
+  assert.match(text(), /a\.txt/)
+  lastConnectOn.ctl({ t: 'note', s: 'b.bin hỏng', ms: 10_000 })
+  up('c.txt')
+  assert.equal(text(), 'b.bin hỏng')
+  lastConnectOn.ctl({ t: 'note', s: 'd.bin hỏng', ms: 10_000 })
+  assert.equal(text(), 'b.bin hỏng · d.bin hỏng')
+  barDo('close')
+})
