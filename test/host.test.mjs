@@ -216,6 +216,17 @@ test('a picked file that cannot be read is reported and the others are sent', as
   await x.bye()
 })
 
+test('a press that arrives late happens where it was made, not where the pointer is by now', async () => {
+  const log = [], x = await a.dial(); await x.connected()
+  zp.input = (m) => log.push(m.t === 'mm' ? `@${m.x},${m.y}` : `${m.t}${m.d}`)
+  x.pc.ch.mv.onmessage({ data: JSON.stringify({ t: 'mm', x: 0.9, y: 0.9 }) }) // overtook the press
+  x.say({ t: 'mb', b: 0, d: 1, x: 0.1, y: 0.2 }); x.say({ t: 'mb', b: 0, d: 0 }) // the second as older viewers send it
+  await until(() => log.length >= 4, 'input')
+  delete zp.input
+  assert.deepEqual(log, ['@0.9,0.9', '@0.1,0.2', 'mb1', 'mb0'])
+  await x.bye()
+})
+
 test('the viewer is told when a file could not be saved', async () => {
   const x = await a.dial(); await x.connected()
   const file = x.pc.ch.file

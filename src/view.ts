@@ -267,7 +267,10 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     owed = false
     remote.send(m)
   }
-  const click = (b: 0 | 1 | 2) => { act({ t: 'mb', b, d: 1 }); act({ t: 'mb', b, d: 0 }) }
+  // Unknown (nothing moved from here yet, or game mouse) = wherever the host's pointer is.
+  const at = () => (owed && !game ? { x: cur.x, y: cur.y } : {})
+  const press = (b: 0 | 1 | 2, d: 0 | 1, p = at()) => act({ t: 'mb', b, d, ...p })
+  const click = (b: 0 | 1 | 2) => { const p = at(); press(b, 1, p); press(b, 0, p) }
 
   // ---- mouse / pen: direct, or relative while the pointer is locked (game mouse) -------------------
   let game = false, acc = { x: 0, y: 0 }, accFrame = 0
@@ -299,13 +302,13 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     const p = norm(e); moveTo(p.x, p.y)
   }, sig)
   const heldBtns = new Set<0 | 1 | 2>()
-  const releaseBtns = () => { for (const b of [...heldBtns]) { heldBtns.delete(b); act({ t: 'mb', b, d: 0 }) } }
+  const releaseBtns = () => { for (const b of [...heldBtns]) { heldBtns.delete(b); press(b, 0) } }
   function mouseBtn(e: PointerEvent, down: boolean) {
     const b = e.button as 0 | 1 | 2, d = down ? 1 : 0
     if (!(b >= 0 && b <= 2) || (!down && !heldBtns.has(b))) return // the latter: already released when the window lost focus
     if (!game) { const p = norm(e); aim(p.x, p.y) }
     down ? heldBtns.add(b) : heldBtns.delete(b)
-    act({ t: 'mb', b, d })
+    press(b, d)
   }
   stage.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'touch') return touchDown(e)
@@ -318,7 +321,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }, sig)
   stage.addEventListener('pointercancel', (e) => {
     if (e.pointerType === 'touch') return touchUp(e, true)
-    if (e.button >= 0 && e.button <= 2 && heldBtns.delete(e.button as 0 | 1 | 2)) act({ t: 'mb', b: e.button as 0 | 1 | 2, d: 0 })
+    if (e.button >= 0 && e.button <= 2 && heldBtns.delete(e.button as 0 | 1 | 2)) press(e.button as 0 | 1 | 2, 0)
     else releaseBtns()
   }, sig)
   stage.addEventListener('contextmenu', (e) => e.preventDefault(), sig)
@@ -344,7 +347,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     if (pts.size === 1) {
       moved = false
       if (!trackpad) { const p = norm(e); moveTo(p.x, p.y) }
-      if (e.timeStamp - lastTap < 300) { dragging = true; act({ t: 'mb', b: 0, d: 1 }) } // tap-then-hold = drag
+      if (e.timeStamp - lastTap < 300) { dragging = true; press(0, 1) } // tap-then-hold = drag
       else longPress = window.setTimeout(() => { if (!moved && pts.size === 1) { click(2); navigator.vibrate?.(15); moved = true } }, 550)
     } else if (pts.size === 2) two = { ...twoInfo(), mode: '' }
   }
@@ -384,7 +387,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     clearTimeout(longPress)
     if (pts.size) return
     const quick = e.timeStamp - p.t0 < 300 && !moved && !cancelled && !two?.mode
-    if (dragging) { dragging = false; act({ t: 'mb', b: 0, d: 0 }); if (quick) click(0) } // second tap of a double-tap
+    if (dragging) { dragging = false; press(0, 0); if (quick) click(0) } // second tap of a double-tap
     else if (quick && maxFingers === 1) { click(0); lastTap = e.timeStamp }
     else if (quick && maxFingers === 2) click(2)
     else if (quick && maxFingers === 3) focusKb()
