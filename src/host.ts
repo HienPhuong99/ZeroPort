@@ -410,6 +410,7 @@ async function admit(s: Session, file: RTCDataChannel) {
     tell(s, { t: 'note', ms: 20_000, s: zp.platform === 'darwin'
       ? 'Máy chủ chưa quay được màn hình. Trên máy đó, mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Ghi màn hình, bật ZeroPort rồi mở lại ZeroPort.'
       : `Máy chủ không quay được màn hình: ${e?.message ?? e}` })
+    if (zp.platform !== 'darwin') recover(5000) // there the permission only counts after a restart of the app
   })
   if (!sessions.has(s.sid)) return
   const [macs, lan, displays] = await Promise.all([zp.macs(), zp.lanAddrs(), zp.displays()])
@@ -540,13 +541,25 @@ async function grab() {
 
 const stopAll = (c: MediaStream | null) => c?.getTracks().forEach((t) => t.stop())
 
+let recoverTimer: ReturnType<typeof setTimeout> | undefined
+/** Moves the viewers to a new capture, trying until there is one (a display may take a while to come back) or nobody is left. */
+function recover(ms: number) {
+  clearTimeout(recoverTimer)
+  recoverTimer = setTimeout(() => {
+    if (!sessions.size && !tv) return
+    recapture().then(async () => tellAll({ t: 'state', ...(await zp.displays()) })).catch((e) => {
+      console.warn('recapture', e)
+      if (ms < 5000) tellAll({ t: 'note', ms: 8000, s: 'Máy chủ mất hình — đang thử lấy lại…' })
+      recover(5000)
+    })
+  }, ms)
+}
+
 let grabbing: Promise<MediaStream> | null = null
 /** Starts a new capture as the shared one. Callers that overlap get the same one: a second would never be stopped. */
 const grabShared = () => (grabbing ??= grab().then((c) => {
-  // The display was unplugged or its driver restarted: move the viewers to a new capture. Delayed, so one that keeps dying cannot spin.
-  c.getVideoTracks()[0].onended = () => setTimeout(() => {
-    if (sessions.size || tv) void recapture().then(async () => tellAll({ t: 'state', ...(await zp.displays()) })).catch(console.warn)
-  }, 1000)
+  // The display was unplugged or its driver restarted. Delayed, so a capture that keeps dying cannot spin.
+  c.getVideoTracks()[0].onended = () => recover(1000)
   return (capture = c)
 }).finally(() => { grabbing = null }))
 
