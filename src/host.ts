@@ -108,10 +108,10 @@ export async function hostStats() {
 }
 
 export async function startHost(changed: () => void) {
-  onChange = changed
   cfg = (await zp.cfgGet()) ?? { hostId: b64(rand(16)), name: await zp.hostname(), devices: [] }
   cfg.log?.forEach((e) => (e.to ??= 0)) // still open from before a crash/quit: end time unknown
-  await zp.cfgSet(cfg)
+  await save()
+  onChange = changed
   sig = link(cfg.hostId, { name: cfg.name })
   sig.onMsg((env) => void onSignal(env).catch(console.error))
   zp.onLocked((v: boolean) => { locked = v; tellAll({ t: 'state', locked }) })
@@ -154,7 +154,22 @@ async function doInstall() {
   tellAll({ t: 'note', s: `Đang cài ZeroPort ${v} — máy chủ sẽ ngắt khoảng 1 phút rồi tự kết nối lại`, ms: 15_000 })
 }
 
-async function save() { await zp.cfgSet(cfg); onChange() }
+let unsaved = false, saveTimer: ReturnType<typeof setTimeout> | undefined
+/** True while the settings could not be written: they are in force, but would be lost if the app quit now. */
+export const saveFailed = () => unsaved
+/**
+ * Never throws: another program (antivirus, backup) may hold the file for a while. That must not stop the host from
+ * starting, nor let a revoked device come back after a restart, so it is tried again until it works.
+ */
+async function save(again = false) {
+  clearTimeout(saveTimer)
+  try { await zp.cfgSet(cfg); unsaved = false } catch (e) {
+    console.warn('settings not saved, trying again', e)
+    unsaved = true
+    saveTimer = setTimeout(() => void save(true), 3000)
+  }
+  if (!again || !unsaved) onChange()
+}
 
 /** Creates a slot for a new controller and returns what to show (QR/link/code). */
 export async function newPairing(name: string) {

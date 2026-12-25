@@ -173,7 +173,13 @@ const dec = async (b) => (safeStorage.decryptStringAsync ? (await safeStorage.de
 ipcMain.handle('cfg:get', async (e) => {
   if (!mine(e)) return null
   let buf
-  try { buf = await readFile(cfgFile()) } catch (err) { if (err.code === 'ENOENT') return null; throw err }
+  for (let i = 0; !buf; i++) {
+    try { buf = await readFile(cfgFile()) } catch (err) {
+      if (err.code === 'ENOENT') return null
+      if (i >= 20 || !['EBUSY', 'EPERM', 'EACCES'].includes(err.code)) throw err
+      await new Promise((r) => setTimeout(r, 500)) // held by another program, e.g. an antivirus scan after login
+    }
+  }
   // A file that exists but cannot be read must fail loudly: returning null would mint a new identity and drop every pairing.
   return JSON.parse(await dec(buf))
 })
