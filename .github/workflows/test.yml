@@ -35,3 +35,17 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx vite build && npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew --no-daemon testDebugUnitTest assembleDebug
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: node node_modules/electron/install.js
+      - run: node scripts/smoke.mjs
+        timeout-minutes: 3

@@ -71,31 +71,39 @@ function win() {
   }
 }
 
+let macCGPoint
 // Untested on real hardware (no Mac available when written) — needs Accessibility permission.
-function mac() {
+export function createMacInjector(opts = {}) {
   const cg = koffi.load('/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
   const cf = koffi.load('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
-  koffi.struct('CGPoint', { x: 'double', y: 'double' })
+  macCGPoint ??= koffi.struct('CGPoint', { x: 'double', y: 'double' })
   const mouseEv = cg.func('void* CGEventCreateMouseEvent(void* src, uint32 type, CGPoint pos, uint32 button)')
   const keyEv = cg.func('void* CGEventCreateKeyboardEvent(void* src, uint16 vk, bool down)')
-  const scrollEv = cg.func('void* CGEventCreateScrollWheelEvent(void* src, uint32 units, uint32 count, ...)')
+  // Non-variadic variant (macOS 10.13+) avoids arm64 variadic ABI mismatches in koffi.
+  const scrollEv = cg.func('void* CGEventCreateScrollWheelEvent2(void* src, uint32 units, uint32 count, int32 wheel1, int32 wheel2, int32 wheel3)')
   const setUni = cg.func('void CGEventKeyboardSetUnicodeString(void* ev, ulong len, const uint16* str)')
   const setFlags = cg.func('void CGEventSetFlags(void* ev, uint64 flags)')
   const setInt = cg.func('void CGEventSetIntegerValueField(void* ev, uint32 field, int64 value)')
   const postEv = cg.func('void CGEventPost(uint32 tap, void* ev)')
   const release = cf.func('void CFRelease(void* cf)')
-  const post = (ev) => { if (ev) { postEv(0, ev); release(ev) } } // 0 = kCGHIDEventTap
+  const post = opts.post ?? ((ev) => { if (ev) { postEv(0, ev); release(ev) } }) // 0 = kCGHIDEventTap
 
   let pos = { x: 0, y: 0 }, flags = 0, held = -1, last = { t: 0, b: -1, n: 0 }
   // [down, up, dragged] event types per button index (left, middle, right); CGMouseButton: left 0, right 1, center 2
   const EV = [[1, 2, 6], [25, 26, 27], [3, 4, 7]], CGBTN = [0, 2, 1]
   const mouse = (type, btn, clicks) => {
     const ev = mouseEv(null, type, pos, btn)
+    if (!ev) return
     setFlags(ev, flags)
     if (clicks) setInt(ev, 1, clicks) // kCGMouseEventClickState
     post(ev)
   }
-  const key = (vk, down) => { const ev = keyEv(null, vk, down); setFlags(ev, flags); post(ev) }
+  const key = (vk, down) => {
+    const ev = keyEv(null, vk, down)
+    if (!ev) return
+    setFlags(ev, flags)
+    post(ev)
+  }
   const tap = (vk) => { key(vk, true); key(vk, false) }
 
   return (m, rect) => {
@@ -105,7 +113,7 @@ function mac() {
         mouse(held < 0 ? 5 : EV[held][2], held < 0 ? 0 : CGBTN[held])
         break
       case 'mr':
-        pos = { x: pos.x + m.dx, y: pos.y + m.dy }
+        pos = { x: pos.x + (Number(m.dx) || 0), y: pos.y + (Number(m.dy) || 0) }
         mouse(held < 0 ? 5 : EV[held][2], held < 0 ? 0 : CGBTN[held])
         break
       case 'mb': {
@@ -118,7 +126,11 @@ function mac() {
         mouse(EV[m.b][m.d ? 0 : 1], CGBTN[m.b], last.n)
         break
       }
-      case 'mw': post(scrollEv(null, 0, 2, 'int32', Math.round(-m.dy), 'int32', Math.round(-m.dx))); break
+      case 'mw': {
+        const ev = scrollEv(null, 0, 2, Math.round(-(Number(m.dy) || 0)), Math.round(-(Number(m.dx) || 0)), 0)
+        if (ev) post(ev)
+        break
+      }
       case 'k': {
         const vk = MACVK[m.c]
         if (vk === undefined) break
@@ -131,10 +143,19 @@ function mac() {
         for (const ch of String(m.s ?? '')) {
           if (ch === '\n') { tap(MACVK.Enter); continue }
           const units = Uint16Array.from(ch, (_, i) => ch.charCodeAt(i))
-          for (const down of [true, false]) { const ev = keyEv(null, 0, down); setUni(ev, units.length, units); post(ev) }
+          for (const down of [true, false]) {
+            const ev = keyEv(null, 0, down)
+            if (!ev) continue
+            setUni(ev, units.length, units)
+            post(ev)
+          }
         }
         break
       }
     }
   }
+}
+
+function mac() {
+  return createMacInjector()
 }
