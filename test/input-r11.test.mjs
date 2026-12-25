@@ -80,7 +80,7 @@ test('macOS injector tracks left/right modifiers, chorded mouse drag, per-button
   mac({ t: 'mr', dx: 5, dy: 5 }, rect)
   assert.equal(macEvents.at(-1).type, 5, 'Plain move after all buttons released')
 
-  // 3. Per-button clickState: clicking Right between two Left clicks preserves Left double-click
+  // 3. clickState: switching buttons (L -> R -> L within 400ms) resets to 1, while releasing a held double-click keeps 2
   macEvents.length = 0
   const mac2 = createMacInjector({ post: (ev) => macEvents.push(ev) })
   mac2({ t: 'mb', b: 0, d: 1 }, rect)
@@ -89,8 +89,21 @@ test('macOS injector tracks left/right modifiers, chorded mouse drag, per-button
   mac2({ t: 'mb', b: 2, d: 0 }, rect)
   mac2({ t: 'mb', b: 0, d: 1 }, rect)
   assert.equal(macEvents[2].clickState, 1, 'Right click starts at 1')
-  assert.equal(macEvents[4].clickState, 2, 'Left second click within 400ms must be 2')
+  assert.equal(macEvents[4].clickState, 1, 'Left after Right within 400ms must reset to 1 (not double-click)')
   mac2({ t: 'mb', b: 0, d: 0 }, rect)
+
+  // Held double-click Left -> chord Right press/release -> Left release still reports clickState 2
+  macEvents.length = 0
+  const mac3 = createMacInjector({ post: (ev) => macEvents.push(ev) })
+  mac3({ t: 'mb', b: 0, d: 1 }, rect)
+  mac3({ t: 'mb', b: 0, d: 0 }, rect)
+  mac3({ t: 'mb', b: 0, d: 1 }, rect) // double-click held
+  mac3({ t: 'mb', b: 2, d: 1 }, rect)
+  mac3({ t: 'mb', b: 2, d: 0 }, rect)
+  mac3({ t: 'mb', b: 0, d: 0 }, rect)
+  assert.equal(macEvents[2].clickState, 2, 'second Left press is double-click')
+  assert.equal(macEvents[3].clickState, 1, 'chorded Right press starts at 1')
+  assert.equal(macEvents[5].clickState, 2, 'releasing still-held Left double-click keeps clickState 2')
 
   // 4. bs clamping on tx
   macEvents.length = 0

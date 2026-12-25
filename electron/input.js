@@ -132,6 +132,7 @@ export function createMacInjector(opts = {}) {
         const lc = lastClick[m.b]
         if (m.d) {
           const now = Date.now()
+          for (let i = 0; i < lastClick.length; i++) if (i !== m.b) lastClick[i].t = 0
           lc.n = now - lc.t < 400 ? lc.n + 1 : 1
           lc.t = now
           heldBtns.add(m.b)
