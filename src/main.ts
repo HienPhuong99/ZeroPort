@@ -71,8 +71,10 @@ async function addPairing(text: string) {
   const p = parsePairing(text)
   if (!p) return toast('Mã ghép cặp không hợp lệ')
   if (isHost && p.hostId === hostCfg().hostId) return toast('Đây là mã của chính máy này')
-  const old = hosts.find((h) => h.hostId === p.hostId) // paired again: keep the name, MAC addresses and codec choice
-  await saveHost({ name: 'Máy mới', ...old, hostId: p.hostId, devId: p.devId, keys: await deriveKeys(p.secret, p.hostId), added: Date.now(), lan: p.lan })
+  const keys = await deriveKeys(p.secret, p.hostId)
+  // Paired again: keep the name, MAC addresses and codec choice. Read from the store: `hosts` may miss a rename just made.
+  const old = (await listHosts()).find((h) => h.hostId === p.hostId)
+  await saveHost({ name: 'Máy mới', ...old, hostId: p.hostId, devId: p.devId, keys, added: Date.now(), lan: p.lan })
   toast('Đã thêm máy')
   await render()
 }
@@ -156,7 +158,7 @@ app.addEventListener('click', async (e) => {
   else if (act === 'pop' && host) window.open(`#c=${host.hostId}`, '_blank')
   else if (act === 'rename' && host) {
     const name = await ask('Tên máy', host.name)
-    if (name) { await saveHost({ ...host, name }); await render() }
+    if (name) { await saveHost({ ...host, name }, 'name'); await render() }
   } else if (act === 'remove' && host) {
     if (confirm(`Xoá “${host.name}” khỏi danh sách? Muốn kết nối lại phải ghép cặp lại.`)) { await removeHost(host.hostId); await render() }
   } else if (act === 'revoke' && devId) {

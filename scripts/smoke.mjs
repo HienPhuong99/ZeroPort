@@ -1,8 +1,11 @@
-// Two real app instances on this machine, LAN only: pair, get a picture, survive a host page reload, pair again.
+// Two real app instances on this machine, LAN only: pair, get a picture, forward a TCP port, survive a host page reload,
+// pair again.
 // Unlike e2e.mjs it needs no Internet and never touches the mouse or keyboard, so CI runs it on every pull request.
 // Run: npm run smoke      (node scripts/smoke.mjs <dir> checks another built checkout)
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
+import net from 'node:net'
+import { randomBytes } from 'node:crypto'
 import electron from 'electron'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -61,6 +64,17 @@ async function terminal(ctl, word) {
   await ctl.until(`document.querySelector('#term-out').textContent.includes('${word}-${process.platform === 'win32' ? 'Windows_NT' : '42'}')`, `terminal: ${word}`, 10_000)
 }
 
+/** 8 MB through the forwarded port and back from an echo server behind the host: every byte, in order. */
+async function echo(port, what) {
+  const sent = randomBytes(8 << 20), back = []
+  const sock = net.connect({ host: '127.0.0.1', port, allowHalfOpen: true })
+  const done = new Promise((res, rej) => { sock.on('data', (d) => back.push(d)); sock.on('end', res); sock.on('error', rej); sock.setTimeout(30_000, () => rej(new Error('no data for 30 s'))) })
+  sock.end(sent)
+  await done.catch((e) => { throw new Error(`tunnel ${what}: ${e.message}`) }).finally(() => sock.destroy())
+  assert.ok(Buffer.concat(back).equals(sent), `tunnel ${what}: got ${Buffer.concat(back).length} of ${sent.length} bytes, or different ones`)
+}
+const listen = (srv) => new Promise((res) => srv.listen(0, '127.0.0.1', () => res(srv.address().port)))
+
 const guard = setTimeout(() => { console.error('smoke: over 3 minutes'); procs.forEach((p) => p.kill()); process.exit(1) }, 180_000)
 try {
   const [host, ctl] = await Promise.all([launch('host', 9333), launch('ctl', 9334)])
@@ -70,6 +84,15 @@ try {
   await ctl.until(PICTURE, 'picture')
   step('paired, picture over LAN')
 
+  const target = await listen(net.createServer({ allowHalfOpen: true }, (s) => s.on('error', () => {}).pipe(s)))
+  const spare = net.createServer(), local = await listen(spare) // a port that is free right now
+  await new Promise((res) => spare.close(res))
+  await ctl(`${click('[data-a=more]')}; ${click('[data-m=tcp]')}; ${fill('[name=lp]', String(local))}; ${fill('[name=rp]', String(target))}; document.querySelector('#tcpf').requestSubmit()`)
+  await ctl.until(`!!document.querySelector('[data-un="${local}"]')`, 'forwarded port')
+  await ctl(click('#tclose'))
+  await echo(local, 'first')
+  step('TCP port forwarded: 8 MB there and back')
+
   await ctl(`${click('[data-a=more]')}; ${click('[data-m=term]')}`)
   await terminal(ctl, 'first')
   await ctl(`window.before = document.querySelector('#session video').srcObject`) // the veil may show for a few ms only
@@ -77,12 +100,14 @@ try {
   await ctl.until(`document.querySelector('#session video').srcObject !== window.before`, 'new stream after the host page reloaded', 40_000)
   await ctl.until(PICTURE, 'picture after the host page reloaded')
   await terminal(ctl, 'second')
-  step('host page reloaded: picture and terminal are back')
+  await echo(local, 'after the reload')
+  step('host page reloaded: picture, terminal and forwarded port are back')
 
   await ctl(`${click('#tclose')}; ${click('[data-a=close]')}`)
   await ctl(click('[data-act=rename]'))
   await ctl.until(`!!document.querySelector('#dlg input')`, 'rename dialog')
   await ctl(`${fill('#dlg input', 'Named PC')}; ${click('#dlg button.primary')}`)
+  await ctl.until(`document.querySelector('[data-host] .name')?.textContent === 'Named PC'`, 'renamed') // the last redraw before pairing: the next one is the pairing's
   await host(`window.confirm = () => true; ${click('[data-act=revoke]')}`)
   await host.until(`!document.querySelector('[data-act=revoke]')`, 'device revoked')
   await pair(host, ctl)

@@ -183,10 +183,10 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
             : m.blocked ? 'Chế độ riêng tư: màn hình máy chủ đen, chuột/phím tại chỗ bị chặn'
             : `Chế độ riêng tư: màn hình máy chủ đen${platform === 'win32' ? '. Chuột/phím tại chỗ vẫn dùng được — muốn chặn phải chạy ZeroPort bằng quyền admin' : ''}`, 7000)
         }
-        if (Array.isArray(m.macs) && m.macs.join() !== (host.macs ?? []).join()) void saveHost({ ...host, macs: (host.macs = m.macs.map(String)) })
+        if (Array.isArray(m.macs) && m.macs.join() !== (host.macs ?? []).join()) void saveHost({ ...host, macs: (host.macs = m.macs.map(String)) }, 'macs')
         const lan = cleanAddrs(m.lan)
-        if (lan.length && lan.join() !== (host.lan ?? []).join()) { void saveHost({ ...host, lan: (host.lan = lan) }); link(host.hostId).lan(host.devId, lan) }
-        if (m.name && host.name === 'Máy mới') void saveHost({ ...host, name: (host.name = m.name) })
+        if (lan.length && lan.join() !== (host.lan ?? []).join()) { void saveHost({ ...host, lan: (host.lan = lan) }, 'lan'); link(host.hostId).lan(host.devId, lan) }
+        if (m.name && host.name === 'Máy mới') void saveHost({ ...host, name: (host.name = m.name) }, 'name')
         if (m.update?.available && m.update.latest !== update?.latest) {
           update = m.update
           say(`Máy chủ đang chạy ${update!.current}, đã có bản ${update!.latest} — xem menu “Thêm”`, 6000)
@@ -720,7 +720,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       remote.send({ t: 'quality', ...QUALITY[qName] })
       // The codec is fixed when the connection is negotiated, so switching AV1 on or off means reconnecting.
       if (!!host.prefer444 !== wantAv1) {
-        void saveHost({ ...host, prefer444: (host.prefer444 = wantAv1) }).then(() => { if (closed) return; close(false); openSession(host, onClose, qName) })
+        void saveHost({ ...host, prefer444: (host.prefer444 = wantAv1) }, 'prefer444').then(() => { if (closed) return; close(false); openSession(host, onClose, qName) })
       }
     }
     else if (b.dataset.d) remote.send({ t: 'display', id: b.dataset.d })
