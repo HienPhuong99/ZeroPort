@@ -110,6 +110,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   let noteTimer = 0
   let closed = false
   function say(text: string, ms = 4000) {
+    if (closed) return
     note.textContent = text
     note.hidden = false
     clearTimeout(noteTimer)
@@ -146,10 +147,15 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     },
     stream(s) { if (video.srcObject !== s) video.srcObject = s; void video.play().catch(() => {}) },
     file(ch) {
-      files = makeTransfer(ch, (name) => openSink(name), (dir, name, done, size) => {
-        const pct = size ? Math.floor((done / size) * 100) : 100
-        say(`${dir === 'up' ? '↑' : '↓'} ${name} ${pct}%${done >= size && dir === 'down' ? ' — đã lưu' : ''}`, done >= size ? 4000 : 0)
-      })
+      files = makeTransfer(
+        ch,
+        (name) => openSink(name),
+        (dir, name, done, size) => {
+          const pct = size ? Math.floor((done / size) * 100) : 100
+          say(`${dir === 'up' ? '↑' : '↓'} ${name} ${pct}%${done >= size && dir === 'down' ? ' — đã lưu' : ''}`, done >= size ? 4000 : 0)
+        },
+        (name) => say(name ? `↓ ${name} — lưu thất bại` : '↓ Nhận tệp thất bại', 5000),
+      )
     },
     tcp(ch) {
       if (!zp) return

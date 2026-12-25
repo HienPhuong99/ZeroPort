@@ -57,6 +57,8 @@ function makeEl(tag = 'div') {
 let els = {}
 let connectCalls = 0
 let lastSent = []
+let lastConnectOn = null
+let lastTransferFailed = null
 let saveHostHook = async () => {}
 
 const sessionRoot = makeEl('div')
@@ -93,8 +95,9 @@ globalThis.MediaRecorder = class {
 }
 
 globalThis.__zpViewMocks = {
-  connect: (_h, _on) => {
+  connect: (_h, on) => {
     connectCalls++
+    lastConnectOn = on
     return {
       send: (m) => lastSent.push(m),
       move: (m) => lastSent.push(m),
@@ -103,7 +106,10 @@ globalThis.__zpViewMocks = {
       close() {},
     }
   },
-  makeTransfer: () => ({ send: async () => {} }),
+  makeTransfer: (_ch, _open, _progress, failed) => {
+    lastTransferFailed = failed
+    return { send: async () => {} }
+  },
   openSink: async () => ({ write: async () => {}, close: async () => {} }),
   download: async () => {},
   makeTunnel: () => ({ open() {}, data: async () => {}, close() {} }),
@@ -146,6 +152,8 @@ function reset() {
   els = {}
   connectCalls = 0
   lastSent = []
+  lastConnectOn = null
+  lastTransferFailed = null
   saveHostHook = async () => {}
 }
 
@@ -207,4 +215,27 @@ test('closing session while codec-switch saveHost is pending does not reopen a z
   finishSave()
   await flush()
   assert.equal(connectCalls, 1, 'must NOT reopen a zombie session after close')
+})
+
+test('file transfer failure surfaces a notice and stays silent after close', () => {
+  reset()
+  const host = { hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }
+  openSession(host, () => {})
+
+  lastConnectOn.file({})
+  assert.equal(typeof lastTransferFailed, 'function')
+
+  lastTransferFailed('report.pdf', new Error('disk full'))
+  assert.equal(els['#note'].hidden, false)
+  assert.match(els['#note'].textContent, /report\.pdf.*thất bại/)
+
+  lastTransferFailed('', new Error('bad header'))
+  assert.match(els['#note'].textContent, /Nhận tệp thất bại/)
+
+  els['#bar'].dispatch('click', { target: { closest: () => ({ dataset: { a: 'close' } }) } })
+  els['#note'].hidden = true
+  els['#note'].textContent = ''
+  lastTransferFailed('late.bin', new Error('late'))
+  assert.equal(els['#note'].hidden, true)
+  assert.equal(els['#note'].textContent, '')
 })
