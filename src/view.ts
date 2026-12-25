@@ -459,7 +459,14 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }
   addEventListener('keydown', (e) => onKey(e, 1), sig)
   addEventListener('keyup', (e) => onKey(e, 0), sig)
-  addEventListener('blur', () => void (gate = gate.then(() => { if (!closed) { releaseAll(); releaseBtns(); releaseTouch() } })), sig)
+  let annoColor = '#ef4444', annoPts: [number, number][] = [], annoDown = false
+  const endStroke = () => {
+    if (!annoDown) return
+    annoDown = false
+    if (annoPts.length >= 2) remote.send({ t: 'anno', pts: annoPts, color: annoColor })
+    annoPts = []
+  }
+  addEventListener('blur', () => void (gate = gate.then(() => { if (!closed) { releaseAll(); releaseBtns(); releaseTouch(); endStroke() } })), sig)
 
   // Soft keyboards do not send usable key events, so diff a hidden field's value (the noVNC trick):
   // works with autocorrect, swipe typing and Vietnamese Telex, which rewrite earlier characters.
@@ -533,7 +540,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   const openPanel = (kind: typeof panelKind) => {
     panelKind = kind
     wantInfo = false
-    void (gate = gate.then(() => { if (!closed) { releaseAll(); releaseBtns(); releaseTouch() } }))
+    void (gate = gate.then(() => { if (!closed) { releaseAll(); releaseBtns(); releaseTouch(); endStroke() } }))
     if (!panel.open) panel.showModal()
   }
   panel.addEventListener('close', () => {
@@ -690,12 +697,11 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }
 
   // ---- P2: annotation overlay & Electron TCP port forwarding -------------------------------------
-  let annoColor = '#ef4444', annoPts: [number, number][] = [], annoDown = false
   const annoCtx = anno.getContext('2d')!
   function setAnno(on: boolean) {
     anno.hidden = annoBar.hidden = !on
     stage.classList.toggle('annotating', on)
-    if (!on) { annoCtx.clearRect(0, 0, anno.width, anno.height); remote.send({ t: 'anno', close: true }) }
+    if (!on) { annoDown = false; annoPts = []; annoCtx.clearRect(0, 0, anno.width, anno.height); remote.send({ t: 'anno', close: true }) }
     else layout()
   }
   const drawLocal = (pts: [number, number][], col: string) => {
@@ -718,12 +724,6 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     annoPts.push(pt)
     if (annoPts.length >= 16) { remote.send({ t: 'anno', pts: annoPts, color: annoColor }); annoPts = [pt] }
   }, sig)
-  const endStroke = () => {
-    if (!annoDown) return
-    annoDown = false
-    if (annoPts.length >= 2) remote.send({ t: 'anno', pts: annoPts, color: annoColor })
-    annoPts = []
-  }
   anno.addEventListener('pointerup', endStroke, sig)
   anno.addEventListener('pointercancel', endStroke, sig)
   annoBar.addEventListener('pointerdown', (e) => e.preventDefault(), sig)
@@ -758,7 +758,12 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
         e.preventDefault()
         const f = (e.target as HTMLFormElement).elements as any
         const lp = parseInt(f.lp.value, 10), rp = parseInt(f.rp.value, 10)
-        try { await zp.tcpListen(tcpSid, lp, rp); if (closed) { zp.tcpUnlisten(tcpSid, lp); return } tunnels.set(lp, rp); paint() }
+        try {
+          await zp.tcpListen(tcpSid, lp, rp)
+          if (closed) { zp.tcpUnlisten(tcpSid, lp); return }
+          tunnels.set(lp, rp)
+          if (panel.open && panelKind === 'tcp') paint()
+        }
         catch (err: any) { say(`Lỗi mở cổng: ${err?.message ?? err}`) }
       })
     }
