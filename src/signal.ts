@@ -70,12 +70,18 @@ export function link(hostId: string, announce?: { name: string }): Link {
       if (key === lanKey) return
       lanKey = key
       sources.splice(0).forEach((s) => s.close())
-      for (const a of list) {
-        const s = new EventSource(`http://${a}/m?d=${encodeURIComponent(devId)}`)
-        s.onopen = s.onerror = presence
+      const open = (a: string, i: number) => {
+        const s = (sources[i] = new EventSource(`http://${a}/m?d=${encodeURIComponent(devId)}`))
+        s.onopen = presence
+        s.onerror = () => {
+          presence()
+          // The browser reconnects after a lost connection, but gives up for good on any other answer: a Wi-Fi login
+          // page, another device that got this address meanwhile, or a host with too many streams.
+          if (s.readyState === EventSource.CLOSED) setTimeout(() => { if (sources[i] === s) open(a, i) }, 10_000)
+        }
         s.onmessage = (e) => { try { deliver(JSON.parse(e.data)) } catch {} }
-        sources.push(s)
       }
+      list.forEach(open)
       presence()
     },
   }
