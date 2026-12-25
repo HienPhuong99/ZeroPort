@@ -40,8 +40,8 @@ interface Session {
   /** Admitted while TOTP was on, i.e. with a code (now or within the grace period). */
   otpOk?: boolean
   q: Quality
-  /** Own copy of the capture track while `q.smooth` is on; see tune. */
-  smooth?: MediaStreamTrack
+  /** Own copy of the capture track of an AV1 viewer; see attachMedia. */
+  copy?: MediaStreamTrack
 }
 /** One viewer's picture settings; it outlives a display switch. */
 interface Quality { kbps?: number; fps?: number; scale?: number; smooth?: boolean }
@@ -618,17 +618,24 @@ function stopRecord(id: number) {
 
 /** A copy left running would keep the screen capture alive. */
 function dropCopy(s: Session) {
-  s.smooth?.stop()
-  s.smooth = undefined
+  s.copy?.stop()
+  s.copy = undefined
 }
 
 async function attachMedia(s: Session) {
   const src = await acquire()
   if (!sessions.has(s.sid)) return releaseCapture() // left while the capture was starting
   const [vt] = src.getVideoTracks(), [at] = src.getAudioTracks()
-  vt.contentHint = 'detail'
+  // Measured on Electron 45 (Windows): with 'detail' H.264 text stays blurred (27 dB PSNR after 8 s, 'motion': 44 dB at
+  // about 0.5 Mbps), AV1 is a little sharper with it at half the bitrate. The hint belongs to the track, which H.264
+  // viewers share, and must not change during a session: the encoder then goes up to several Mbps on a still desktop.
+  vt.contentHint = 'motion'
   dropCopy(s) // of the previous capture
-  await s.video.replaceTrack(vt)
+  if (s.video.getParameters().codecs?.[0]?.mimeType.toLowerCase() === 'video/av1') {
+    s.copy = vt.clone()
+    s.copy.contentHint = 'detail'
+  }
+  await s.video.replaceTrack(s.copy ?? vt)
   if (!sessions.has(s.sid)) return releaseCapture()
   if (at && at.readyState === 'live') await s.audio.replaceTrack(at)
   if (!sessions.has(s.sid)) return releaseCapture()
@@ -648,16 +655,7 @@ async function recapture() {
 
 /** Bitrate/fps/sharpness of one viewer's stream. `smooth` favours frame rate over resolution. */
 async function tune(s: Session) {
-  const { video: sender, q } = s, vt = capture?.getVideoTracks()[0]
-  // The content hint belongs to the track, and all viewers share one: setting it there for a single viewer made the
-  // streams of the others jump from 0.4 to 6.7 Mbps on a still desktop.
-  if (vt && sender.track && !!q.smooth !== !!s.smooth) {
-    const old = s.smooth
-    s.smooth = q.smooth ? vt.clone() : undefined
-    if (s.smooth) s.smooth.contentHint = 'motion'
-    await sender.replaceTrack(s.smooth ?? vt).catch(console.warn)
-    old?.stop()
-  }
+  const { video: sender, q } = s
   const p = sender.getParameters()
   if (!p.encodings?.length) return
   p.degradationPreference = q.smooth ? 'maintain-framerate' : 'maintain-resolution'
