@@ -104,7 +104,7 @@ export async function authVerify(k: CryptoKey, mac: string, ...a: Parameters<typ
 export type Input =
   | { t: 'mm'; x: number; y: number }          // absolute move
   | { t: 'mr'; dx: number; dy: number }        // relative move (game mouse)
-  | { t: 'mb'; b: 0 | 1 | 2; d: 0 | 1 }        // button: left, middle, right
+  | { t: 'mb'; b: 0 | 1 | 2; d: 0 | 1; x?: number; y?: number } // button: left, middle, right; x, y: where (hosts up to 0.2.5 ignore it)
   | { t: 'mw'; dx: number; dy: number }        // wheel, CSS pixels
   | { t: 'k'; c: string; d: 0 | 1 }            // physical key by KeyboardEvent.code
   | { t: 'tx'; s: string; bs?: number }        // Unicode text, preceded by `bs` backspaces

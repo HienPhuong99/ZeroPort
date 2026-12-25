@@ -287,3 +287,19 @@ test('presses, releases and scrolling carry the position on the reliable channel
   barDo('close') // before the checks: an open session keeps the process alive
   assert.deepEqual([mouse, wheel, touch], ['@0.1,0.2 down @0.5,0.5 @0.5,0.5 up', '@0.2,0.2 @0.2,0.2 mw mw', '@0.7,0.8 @0.7,0.8 down up'])
 })
+
+test('a press says where it happens, except when only the host knows', () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+  const tap = (clientX, clientY, t) => { for (const [type, timeStamp] of [['pointerdown', t], ['pointerup', t + 50]]) els['#stage'].dispatch(type, { pointerType: 'touch', pointerId: 1, clientX, clientY, timeStamp }) }
+  const presses = () => lastSent.splice(0).filter((m) => m.t === 'mb').map(({ d, x, y }) => ({ d, x, y }))
+  lastSent = []
+  tap(700, 400, 1000)
+  const direct = presses()
+  barDo('touch') // trackpad: a tap clicks where the host's pointer is
+  tap(100, 100, 5000)
+  const trackpad = presses()
+  barDo('close')
+  assert.deepEqual(direct, [{ d: 1, x: 0.7, y: 0.8 }, { d: 0, x: 0.7, y: 0.8 }])
+  assert.deepEqual(trackpad, [{ d: 1, x: undefined, y: undefined }, { d: 0, x: undefined, y: undefined }])
+})

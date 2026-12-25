@@ -417,7 +417,11 @@ function logStart(s: Session) {
 function input(s: Session, m: Input) {
   if (!INPUT_TYPES.has(m.t)) return
   if (m.t === 'k') m.d ? s.held.add(m.c) : s.held.delete(m.c)
-  if (m.t === 'mb') m.d ? s.held.add('b' + m.b) : s.held.delete('b' + m.b)
+  if (m.t === 'mb') {
+    m.d ? s.held.add('b' + m.b) : s.held.delete('b' + m.b)
+    // Resent after a loss, a press arrives when newer moves have already been applied: go back to where it happened.
+    if (typeof m.x === 'number' && typeof m.y === 'number') zp.input({ t: 'mm', x: m.x, y: m.y })
+  }
   zp.input(m)
 }
 
