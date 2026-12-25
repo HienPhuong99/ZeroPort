@@ -352,3 +352,18 @@ test('a soft keyboard hidden by the Back button leaves the field, turning the ph
     barDo('close')
   } finally { document.activeElement = null; delete globalThis.visualViewport }
 })
+
+test('the Android app goes full screen by itself and is back to normal when the session closes', () => {
+  reset()
+  const asked = [], el = document.documentElement, before = el.requestFullscreen
+  window.zpAndroid = { fullScreen: (on) => { asked.push(on) } }
+  el.requestFullscreen = async () => { asked.push('browser') }
+  try {
+    openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+    barDo('full'); barDo('full'); barDo('full'); barDo('close')
+    assert.deepEqual(asked, [true, false, true, false])
+    openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+    barDo('close') // was not full screen: nothing to undo
+    assert.equal(asked.length, 4)
+  } finally { delete window.zpAndroid; el.requestFullscreen = before }
+})

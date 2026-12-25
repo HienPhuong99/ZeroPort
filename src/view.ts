@@ -890,7 +890,11 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     else if (a === 'full') void toggleFull()
     else if (a === 'close') close()
   }, sig)
+  // In the Android app the browser's own full screen changes nothing on screen.
+  const app = (window as any).zpAndroid
+  let appFull = false
   async function toggleFull() {
+    if (app?.fullScreen) return app.fullScreen(appFull = !appFull)
     if (document.fullscreenElement) return document.exitFullscreen()
     await document.documentElement.requestFullscreen?.().catch(() => {})
     // Chromium only: lets Alt+Tab, Win, Esc reach the remote machine while fullscreen.
@@ -958,6 +962,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     // session's entry when reopening at once — codec switch — and close that one.)
     if (history.state?.zp === 'session') history.replaceState(null, '')
     if (document.fullscreenElement) void document.exitFullscreen()
+    if (appFull) app.fullScreen(false)
     root.hidden = true
     root.innerHTML = ''
     if (notify) onClose()
