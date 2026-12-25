@@ -215,7 +215,10 @@ async function onSignal(env: Envelope) {
     for (const [k, ts] of seenSids) if (now - ts > 310_000) seenSids.delete(k)
     if (seenSids.size >= 2000) seenSids.delete(seenSids.keys().next().value!)
     seenSids.set(body.sid, now)
-    for (const s of sessions.values()) if (s.dev.devId === dev.devId && !s.authed) end(s) // one pending handshake per device
+    // One pending handshake per device. Prompts for a 2FA code are kept: two windows of one device would otherwise take
+    // turns closing each other's. Only the newest 3, so a device without the code cannot fill up the session limit.
+    let asking = 0
+    for (const s of [...sessions.values()].reverse()) if (s.dev.devId === dev.devId && !s.authed && !(s.otp && ++asking <= 3)) end(s)
     if (sessions.size >= 16) return
     await startSession(dev, keys, body.sid)
     return
