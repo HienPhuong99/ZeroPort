@@ -128,7 +128,9 @@ try {
   await echo(local, 'after the reload')
   step('host page reloaded: picture, terminal and forwarded port are back')
 
+  assert.equal(await ctl(`document.querySelector('#app').inert`), true) // covered by the session: no Tab, no screen reader
   await ctl(`${click('#tclose')}; ${click('[data-a=close]')}`)
+  assert.equal(await ctl(`document.querySelector('#app').inert`), false)
   await ctl(click('[data-act=rename]'))
   await ctl.until(`!!document.querySelector('#dlg input')`, 'rename dialog')
   await ctl(`${fill('#dlg input', 'Named PC')}; ${click('#dlg button.primary')}`)
