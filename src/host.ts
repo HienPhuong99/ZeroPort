@@ -407,9 +407,10 @@ const handlers: Record<string, (s: Session, m: Ctl) => unknown> = {
     s.q = { kbps: num(m.kbps, 200, 50_000), fps: num(m.fps, 5, 120), scale: num(m.scale, 1, 4), smooth: !!m.smooth }
     return tune(s)
   },
-  clip(_s, m) {
+  clip(s, m) {
     clipLast = String(m.s ?? '').slice(0, CLIP_MAX)
     zp.clipWrite(clipLast)
+    for (const o of authed()) if (o !== s) tell(o, { t: 'clip', s: clipLast }) // watchClipboard skips what came from a viewer
   },
   /** The viewer asks for files: a native picker opens on this screen, which the viewer operates remotely. */
   async pull(s) {

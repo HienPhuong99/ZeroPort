@@ -181,6 +181,15 @@ test('one viewer choosing a smooth picture does not touch the track of the other
   await until(() => copies.every((t) => t.readyState === 'ended'), 'copies stopped') // or the screen capture would go on
 })
 
+test('text copied by one viewer also reaches the others, not back to its sender', async () => {
+  const x = await a.dial(), y = await b.dial()
+  await x.connected(); await y.connected()
+  x.say({ t: 'clip', s: 'from x' })
+  await until(() => y.got('clip').length, 'clip at y')
+  assert.deepEqual([y.got('clip')[0].s, x.got('clip').length], ['from x', 0])
+  await x.bye(); await y.bye()
+})
+
 test('files picked for a viewer that leaves are closed again', async () => {
   picked = [{ id: 7, name: 'a.bin', size: 1 << 20 }, { id: 8, name: 'b.bin', size: 10 }]
   const x = await a.dial(); await x.connected()
