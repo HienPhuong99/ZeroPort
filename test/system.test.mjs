@@ -49,3 +49,18 @@ test('overlapping saves never leave a broken or missing file', async () => {
     assert.equal(await readFile(file, 'utf8'), 'ok')
   } finally { await rm(dir, { recursive: true }) }
 })
+
+test('accented letters typed at the cmd prompt arrive intact, and programs still read plain UTF-8', { skip: process.platform !== 'win32' }, async () => {
+  let out = ''
+  const until = async (re) => { for (let i = 0; i < 500; i++) { if (re.test(out)) return; await sleep(20) } assert.fail(`no ${re} in ${JSON.stringify(out)}`) }
+  sys.termOpen('t', (kind, data) => { if (kind === 'data') out += data })
+  try {
+    await until(/>$/)
+    sys.termWrite('t', 'for %i in (“Tài” liệu) do @echo [%i] đường 5₫\r\n')
+    await until(/\[“Tài”\] đường 5₫\r\n\[liệu\] đường 5₫\r\n[^]*>$/)
+    sys.termWrite('t', `node -e "console.log('ready');process.stdin.once('data',(d)=>{console.log('got '+d);process.exit()})"\r\n`)
+    await until(/ready\r?\n$/)
+    sys.termWrite('t', 'tiếng\r\n')
+    await until(/got tiếng/)
+  } finally { sys.termClose('t') }
+})

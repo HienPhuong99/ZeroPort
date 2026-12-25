@@ -104,12 +104,22 @@ export function privacy(on) {
 // ---- remote shell -----------------------------------------------------------------------------
 // Plain pipes, no pseudo-terminal: line-based commands work, full-screen programs (vim, top) do not.
 const shells = new Map()
+// cmd.exe decodes piped input one byte at a time, so with UTF-8 every accented letter arrives as \ufffd. Its environment
+// is UTF-16: letters are taken from this variable instead, and cmd puts them in before it parses the line.
+// ponytail: Latin letters, accents, punctuation and currency signs only; cmd ignores variables over 8191 characters.
+const CHARS = [[0xa0, 0x24f], [0x300, 0x36f], [0x1e00, 0x1eff], [0x2010, 0x20bf]]
+  .map(([a, b]) => String.fromCharCode(...Array.from({ length: b - a + 1 }, (_, i) => a + i))).join('')
+const forCmd = (s) => s.replace(/[^\x00-\x7f]/g, (c) => { const i = CHARS.indexOf(c); return i < 0 ? c : `%ZP_CHARS:~${i},1%` })
+/** cmd itself is reading, not a program it runs (those read UTF-8 fine and know nothing of the variable). */
+const atPrompt = (p) => /(^|\n)[a-z]:\\[^\r\n]*>$/i.test(p.tail)
+
 export function termOpen(id, emit) {
   termClose(id)
   const p = win32
-    ? spawn('cmd.exe', ['/Q', '/K', 'chcp 65001 >nul'], { windowsHide: true, cwd: os.homedir() })
+    ? spawn('cmd.exe', ['/Q', '/K', 'chcp 65001 >nul'], { windowsHide: true, cwd: os.homedir(), env: { ...process.env, ZP_CHARS: CHARS } })
     : spawn(process.env.SHELL || '/bin/zsh', ['-i'], { cwd: os.homedir(), env: { ...process.env, TERM: 'dumb' } })
-  const out = (s) => emit('data', s)
+  p.tail = 'C:\\>' // nothing but cmd can be reading yet, prompt or not
+  const out = (s) => { p.tail = (p.tail + s).slice(-1000); emit('data', s) }
   // setEncoding, not toString() per chunk: a Vietnamese letter split between two reads would come out as \ufffd.
   p.stdout.setEncoding('utf8').on('data', out)
   p.stderr.setEncoding('utf8').on('data', out)
@@ -123,7 +133,10 @@ export function termOpen(id, emit) {
 }
 export function termWrite(id, s) {
   const p = shells.get(id)
-  if (p && !p.stdin.destroyed && !p.stdin.writableEnded) p.stdin.write(String(s))
+  if (!p || p.stdin.destroyed || p.stdin.writableEnded) return
+  const coded = win32 && atPrompt(p) ? forCmd(String(s)) : String(s)
+  p.tail = ''
+  p.stdin.write(coded.length < 8000 ? coded : String(s)) // cmd takes at most 8191 characters a line
 }
 export function termClose(id) {
   const p = shells.get(id)
