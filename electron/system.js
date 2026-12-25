@@ -234,15 +234,16 @@ function wire(map, key, sock, id, emit) {
 }
 export const tcpAck = (sid, id) => { const k = `${sid}:${id}`; (tcpHostConns.get(k) ?? tcpCtlConns.get(k))?.resume() }
 
-// Last-resort safety fuse so a permanently dead local reader cannot exhaust memory;
+// Last-resort safety fuse (peers up to 0.2.5 do not wait for our ACKs, see src/tunnel.ts) so a permanently dead local reader cannot exhaust memory;
 // high enough (256 MiB) that legitimate LAN bursts survive short consumer pauses.
 export const TCP_MAX_BUF = 256 << 20
 
+/** Settles when the local program has taken the bytes, or the connection is gone. */
 function safeTcpSend(map, key, buf) {
   const sock = map.get(key)
   if (!sock || sock.destroyed || sock.writableEnded) return
   if (sock.writableLength > TCP_MAX_BUF) { sock.destroy(); return }
-  sock.write(Buffer.from(buf))
+  return new Promise((res) => sock.write(Buffer.from(buf), () => res()))
 }
 
 export function tcpHostOpen(sid, id, port, emit) {
