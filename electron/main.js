@@ -105,6 +105,7 @@ function start() {
     try {
       const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
       const video = sources.find((s) => s.display_id === selected) ?? sources[0]
+      if (!video) return cb({})
       cb(req.audioRequested ? { video, audio: 'loopback' } : { video })
     } catch (err) {
       console.error('capture failed', err)
@@ -235,7 +236,8 @@ ipcMain.handle('file:close', async (e, id, ok) => {
   const f = incoming.get(id)
   if (!mine(e) || !f) return
   incoming.delete(id)
-  try { await f.fh.close() } finally { if (!ok) await unlink(f.path).catch(() => {}) } // half a file is worse than none
+  let closed = false
+  try { await f.fh.close(); closed = true } finally { if (!ok || !closed) await unlink(f.path).catch(() => {}) } // half a file is worse than none
   return f.path
 })
 ipcMain.handle('file:pick', async (e) => {
