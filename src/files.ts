@@ -2,7 +2,8 @@
 // each is a JSON header string {name,size} followed by exactly `size` bytes of binary chunks.
 // A sender that cannot go on sends the header again with size -1: every version drops the half file (up to 0.2.5 without telling the user).
 const CHUNK = 16 * 1024 // safe message size in every browser
-const HIGH = 8 << 20
+/** Bytes to queue on a data channel. Megabytes at once overrun a new connection: a mass of packets is lost and everything on it, input too, stands still for seconds. */
+export const HIGH = 64 << 10
 
 /** Resolves when the channel has room again, or is closed: waiting on a dead one would never end. */
 export const drained = (ch: RTCDataChannel) => new Promise<void>((res) => {

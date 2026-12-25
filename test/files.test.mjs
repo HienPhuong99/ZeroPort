@@ -2,6 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { download, drained, makeTransfer, openSink } from '../src/files.ts'
+import { makeTunnel } from '../src/tunnel.ts'
 
 function mockPair() {
   const mk = () => ({ readyState: 'open', bufferedAmount: 0, bufferedAmountLowThreshold: 0, binaryType: 'arraybuffer', onmessage: null, send: () => {}, addEventListener: () => {} })
@@ -121,4 +122,20 @@ test('a file that cannot be read to its end is dropped and reported, and the nex
     assert.deepEqual(closed[1], ['next.bin', true])
     assert.deepEqual(failed, ['cut.bin'])
   }
+})
+
+test('files and tunnels keep little queued on the channel: a burst overruns a new connection', async () => {
+  const slow = () => { // sends 16 KB per turn, like a real channel reporting what is still queued
+    const ls = new Set(), ch = { readyState: 'open', bufferedAmount: 0, bufferedAmountLowThreshold: 0, most: 0, sent: 0, removeEventListener: (_t, f) => ls.delete(f), addEventListener: (t, f) => { if (t === 'bufferedamountlow') ls.add(f) } }
+    ch.send = (d) => { ch.bufferedAmount += d.byteLength ?? d.length; ch.sent += d.byteLength ?? 0; ch.most = Math.max(ch.most, ch.bufferedAmount) }
+    const t = setInterval(() => { const was = ch.bufferedAmount; ch.bufferedAmount = Math.max(0, was - 16384); if (was > ch.bufferedAmountLowThreshold && ch.bufferedAmount <= ch.bufferedAmountLowThreshold) [...ls].forEach((f) => f()) }, 0)
+    return Object.assign(ch, { stop: () => clearInterval(t) })
+  }
+  const a = slow(), b = slow(), size = 1 << 20
+  await makeTransfer(a, async () => {}, () => {}).send('x', size, async (_o, n) => new ArrayBuffer(n))
+  await makeTunnel(b, { onData() {}, onClose() {} }).data(1, new Uint8Array(size))
+  a.stop(); b.stop()
+  assert.equal(a.sent, size)
+  assert.ok(b.sent >= size)
+  assert.ok(a.most <= 100_000 && b.most <= 100_000, `queued ${a.most} and ${b.most} bytes`)
 })
