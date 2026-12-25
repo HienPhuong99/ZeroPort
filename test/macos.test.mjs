@@ -13,11 +13,11 @@ test('macOS CoreGraphics FFI builds valid CGEvents without posting them', { skip
   const cf = koffi.load('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
 
   const getType = cg.func('uint32 CGEventGetType(void* ev)')
-  const getLoc = cg.func('CGPoint CGEventGetLocation(void* ev)')
   const getFlags = cg.func('uint64 CGEventGetFlags(void* ev)')
   const getInt = cg.func('int64 CGEventGetIntegerValueField(void* ev, uint32 field)')
   const getUni = cg.func('void CGEventKeyboardGetUnicodeString(void* ev, ulong maxLen, _Out_ ulong* actualLen, _Out_ uint16* str)')
   const release = cf.func('void CFRelease(void* cf)')
+  let getLoc
 
   const events = []
   const readUni = (ev) => {
@@ -48,6 +48,8 @@ test('macOS CoreGraphics FFI builds valid CGEvents without posting them', { skip
       }
     },
   })
+  // CGPoint is registered by createMacInjector().
+  getLoc = cg.func('CGPoint CGEventGetLocation(void* ev)')
 
   const rect = { x: 100, y: 50, width: 1001, height: 501 }
   inject({ t: 'mm', x: 0.5, y: 0.2 }, rect)
