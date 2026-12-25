@@ -229,3 +229,23 @@ test('stale showWol resolution does not overwrite Power panel opened meanwhile',
 
   barDo('close')
 })
+
+test('queued close event from previous panel does not cancel a new sysinfo request', () => {
+  reset()
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+
+  // Open Power panel, then simulate browser closing it synchronously while queuing the 'close' event
+  menuDo('power')
+  assert.equal(els['#panel'].open, true)
+  els['#panel'].open = false
+
+  // User clicks System Info before the queued 'close' event arrives
+  menuDo('info')
+  els['#panel'].dispatch('close')
+
+  lastConnectOn.ctl(sysinfoMsg())
+  assert.equal(els['#panel'].open, true)
+  assert.match(els['#panel'].innerHTML, /Thông tin hệ thống/)
+
+  barDo('close')
+})

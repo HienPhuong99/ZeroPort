@@ -502,7 +502,6 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     // the terminal, and must not kill the shell that just started.
     if (panel.open) return
     panelKind = ''
-    wantInfo = false
     if (termActive) { termActive = false; remote.send({ t: 'term', close: true }) }
   }, sig)
 
