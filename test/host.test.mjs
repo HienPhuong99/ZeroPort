@@ -8,9 +8,11 @@ const until = async (fn, what) => { for (let i = 0; i < 200; i++) { if (fn()) re
 
 // ---- fakes ----
 const FP = (n) => `a=fingerprint:sha-256 ${Array(32).fill(n).join(':')}\r\n`
+const copies = []
 class Track {
   constructor(kind) { this.kind = kind; this.readyState = 'live' }
   stop() { this.readyState = 'ended' }
+  clone() { const t = new Track(this.kind); copies.push(t); return t }
 }
 const streams = []
 const live = () => streams.filter((s) => s.getTracks().some((t) => t.readyState === 'live')).length
@@ -159,6 +161,24 @@ test('switching displays keeps every viewer\'s quality', async () => {
   await until(() => y.got('state').length > 1, 'display switched')
   assert.deepEqual([x.enc().maxBitrate, x.enc().maxFramerate, x.enc().scaleResolutionDownBy], [1_200_000, 15, 2])
   await x.bye(); await y.bye()
+})
+
+test('one viewer choosing a smooth picture does not touch the track of the others', async () => {
+  const x = await a.dial(), y = await b.dial()
+  await x.connected(); await y.connected()
+  const track = (v) => v.pc.senders[0].track, shared = track(y), n = copies.length
+  assert.equal(track(x), shared)
+  x.say({ t: 'quality', smooth: true })
+  await until(() => track(x) !== shared, 'own copy')
+  assert.deepEqual([track(x).contentHint, track(y), shared.contentHint], ['motion', shared, 'detail'])
+  y.say({ t: 'display', id: '1' })
+  await until(() => track(y) !== shared && track(x) === copies.at(-1) && copies.length === n + 2, 'copy of the new capture')
+  x.say({ t: 'quality', smooth: false })
+  await until(() => track(x) === track(y), 'shared again')
+  x.say({ t: 'quality', smooth: true })
+  await until(() => copies.length === n + 3, 'copy again')
+  await x.bye(); await y.bye()
+  await until(() => copies.every((t) => t.readyState === 'ended'), 'copies stopped') // or the screen capture would go on
 })
 
 test('files picked for a viewer that leaves are closed again', async () => {
