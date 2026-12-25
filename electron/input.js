@@ -143,7 +143,7 @@ export function createMacInjector(opts = {}) {
         for (let i = 0; i < (m.bs | 0); i++) tap(MACVK.Backspace)
         for (const ch of String(m.s ?? '')) {
           if (ch === '\n') { tap(MACVK.Enter); continue }
-          const units = Uint16Array.from(ch, (_, i) => ch.charCodeAt(i))
+          const units = Uint16Array.from({ length: ch.length }, (_, i) => ch.charCodeAt(i))
           for (const down of [true, false]) {
             const ev = keyEv(null, 0, down)
             if (!ev) continue
