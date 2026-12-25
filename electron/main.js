@@ -92,7 +92,7 @@ function start() {
     // The child's first load is itself a navigation: blocking everything left the window blank. Only our own page may load.
     child.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(baseUrl)) e.preventDefault() })
   })
-  win.webContents.on('will-navigate', (e) => e.preventDefault()) // local UI only, never remote content
+  win.webContents.on('will-navigate', (e, url) => { if (url !== win.webContents.getURL()) e.preventDefault() }) // local UI only, never remote content; a reload is fine
 
   if (!noTray) {
     tray = new Tray(nativeImage.createFromPath(join(dir, 'icon.png')).resize({ width: 16, height: 16 }))

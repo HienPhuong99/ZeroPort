@@ -350,7 +350,7 @@ async function openLink() {
 function showBootError(err: unknown) {
   console.error(err)
   const msg = (err as any)?.message ?? String(err)
-  const canReset = isHost && typeof (window as any).zp?.cfgReset === 'function'
+  const canReset = !!(err as any)?.cfg // host.bin unreadable; erasing the pairings cures nothing else
   app.innerHTML = `<div class="card" style="max-width:560px;margin:48px auto">
     <strong>Lỗi khởi động</strong>
     <div class="sub" style="margin:10px 0;word-break:break-word">${esc(msg)}</div>
@@ -360,14 +360,12 @@ function showBootError(err: unknown) {
       <button type="button" class="primary" id="boot-retry">Thử lại</button>
     </div>
   </div>`
-  app.querySelector<HTMLButtonElement>('#boot-retry')!.onclick = () => void runBoot()
+  // Reload, not boot() again: startHost() may have run already, and twice means two answers to every viewer.
+  app.querySelector<HTMLButtonElement>('#boot-retry')!.onclick = () => location.reload()
   app.querySelector<HTMLButtonElement>('#boot-reset')?.addEventListener('click', async () => {
-    try { await (window as any).zp.cfgReset(); void runBoot() }
-    catch (e) { showBootError(e) }
+    if (!confirm('Đặt lại cấu hình máy này? Mọi thiết bị đã ghép cặp sẽ phải ghép cặp lại.')) return
+    try { await (window as any).zp.cfgReset(); location.reload() }
+    catch (e: any) { toast(`Không đặt lại được: ${e?.message ?? e}`) }
   })
 }
-
-function runBoot() {
-  return boot().catch(showBootError)
-}
-void runBoot()
+boot().catch(showBootError)

@@ -109,7 +109,7 @@ export async function hostStats() {
 }
 
 export async function startHost(changed: () => void) {
-  const loaded = await zp.cfgGet()
+  const loaded = await zp.cfgGet().catch((e: Error) => { throw Object.assign(e, { cfg: true }) }) // main.ts offers a reset for this one only
   cfg = loaded ?? { hostId: b64(rand(16)), name: await zp.hostname(), devices: [] }
   const hadOpenLog = !!cfg.log?.some((e) => e.to === undefined)
   cfg.log?.forEach((e) => (e.to ??= 0)) // still open from before a crash/quit: end time unknown
