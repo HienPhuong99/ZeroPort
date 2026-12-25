@@ -503,9 +503,10 @@ async function watchClipboard(on: boolean) {
   if (seq === clipSeq) clipLast = init // whatever is already there stays private until it changes
   // Electron has no clipboard-change event; a 1 s poll is cheap and only runs while someone is connected.
   clipTimer = setInterval(async () => {
-    const t: string = await zp.clipRead().catch(() => '')
-    if (gen !== clipGen || !t || t === clipLast || t.length > CLIP_MAX) return
+    const seq = clipSeq, t: string = await zp.clipRead().catch(() => '')
+    if (gen !== clipGen || seq !== clipSeq || !t || t === clipLast) return // seq: a viewer's text came in meanwhile, what was read is the older one
     clipLast = t
+    if (t.length > CLIP_MAX) return tellAll({ t: 'note', s: 'Chữ vừa chép trên máy chủ quá dài nên không gửi sang được — hãy lưu thành tệp rồi lấy tệp đó', ms: 8000 })
     tellAll({ t: 'clip', s: t })
   }, 1000)
 }
