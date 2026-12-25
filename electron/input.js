@@ -10,6 +10,7 @@ export function inject(msg, rect) {
 }
 
 const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0))
+const fin = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 
 function win() {
   const user32 = koffi.load('user32.dll')
@@ -113,7 +114,7 @@ export function createMacInjector(opts = {}) {
         mouse(held < 0 ? 5 : EV[held][2], held < 0 ? 0 : CGBTN[held])
         break
       case 'mr':
-        pos = { x: pos.x + (Number(m.dx) || 0), y: pos.y + (Number(m.dy) || 0) }
+        pos = { x: pos.x + fin(m.dx), y: pos.y + fin(m.dy) }
         mouse(held < 0 ? 5 : EV[held][2], held < 0 ? 0 : CGBTN[held])
         break
       case 'mb': {
@@ -127,7 +128,7 @@ export function createMacInjector(opts = {}) {
         break
       }
       case 'mw': {
-        const ev = scrollEv(null, 0, 2, Math.round(-(Number(m.dy) || 0)), Math.round(-(Number(m.dx) || 0)), 0)
+        const ev = scrollEv(null, 0, 2, Math.round(-fin(m.dy)), Math.round(-fin(m.dx)), 0)
         if (ev) post(ev)
         break
       }

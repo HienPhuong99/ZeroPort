@@ -35,6 +35,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx vite build && npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew --no-daemon testDebugUnitTest assembleDebug
+  # Type check, unit tests and web build on macOS (Apple Silicon).
+  # scripts/smoke.mjs needs macOS Screen Recording (TCC) permission, which headless GitHub runners do not grant.
   macos:
     runs-on: macos-latest
     timeout-minutes: 10
@@ -44,40 +46,5 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci --ignore-scripts
       - run: npm run check
-      - name: Probe macOS multicast SSDP (temporary diagnostic)
-        run: |
-          netstat -rn -f inet | head -n 30
-          node --input-type=module << 'EOF'
-          import dgram from 'node:dgram'
-          import os from 'node:os'
-          const ifaces = Object.entries(os.networkInterfaces()).flatMap(([name, list]) =>
-            (list ?? []).filter((a) => a.family === 'IPv4').map((a) => ({ name, address: a.address, netmask: a.netmask, internal: a.internal })))
-          console.log('IPv4 interfaces:', JSON.stringify(ifaces))
-          const rx = dgram.createSocket({ type: 'udp4', reuseAddr: true })
-          rx.on('error', (e) => console.log('rx error:', e))
-          rx.on('message', (m, r) => console.log('rx got:', m.toString(), 'from', r.address + ':' + r.port))
-          await new Promise((res) => rx.bind(1900, res))
-          try { rx.addMembership('239.255.255.250'); console.log('rx addMembership(default): ok') } catch (e) { console.log('rx addMembership(default) err:', e.message) }
-          for (const a of ifaces) {
-            try { rx.addMembership('239.255.255.250', a.address); console.log('rx addMembership(' + a.address + '): ok') } catch (e) { console.log('rx addMembership(' + a.address + ') err:', e.message) }
-          }
-          const tx = dgram.createSocket({ type: 'udp4', reuseAddr: true })
-          tx.on('error', (e) => console.log('tx error:', e))
-          await new Promise((res) => tx.bind(0, res))
-          const send = (label) => new Promise((res) => tx.send(Buffer.from(label), 1900, '239.255.255.250', (e, n) => { console.log('tx send', label, e ? 'err=' + e.message : 'bytes=' + n); res() }))
-          await send('default')
-          for (const a of ifaces) {
-            try { tx.setMulticastInterface(a.address); console.log('tx setMulticastInterface(' + a.address + '): ok') } catch (e) { console.log('tx setMulticastInterface(' + a.address + ') err:', e.message); continue }
-            await send('iface:' + a.address)
-          }
-          await new Promise((res) => setTimeout(res, 600))
-          rx.close(); tx.close()
-          EOF
       - run: npm test
       - run: npm run build
-        if: always()
-      - run: node node_modules/electron/install.js
-        if: always()
-      - run: node scripts/smoke.mjs
-        if: always()
-        timeout-minutes: 3

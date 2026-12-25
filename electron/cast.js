@@ -38,8 +38,27 @@ export async function find() {
       if (done) return
       const st = 'urn:schemas-upnp-org:device:MediaRenderer:1'
       const msg = `M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: ${st}\r\n\r\n`
-      s.send(msg, 1900, '239.255.255.250', () => {})
-      tResend = setTimeout(() => { if (!done) s.send(msg, 1900, '239.255.255.250', () => {}) }, 700) // UDP: say it twice
+      const sendOnce = (iface) => new Promise((res) => {
+        if (done) return res(false)
+        try {
+          if (iface) s.setMulticastInterface(iface)
+          s.send(msg, 1900, '239.255.255.250', (err) => res(!err))
+        } catch { res(false) }
+      })
+      const sendAll = async () => {
+        let sent = false
+        const addrs = Object.values(os.networkInterfaces()).flat()
+          .filter((a) => a && a.family === 'IPv4' && !a.internal)
+          .map((a) => a.address)
+        for (const addr of addrs) {
+          if (done) return
+          if (await sendOnce(addr)) sent = true
+        }
+        if (!sent && !done) sent = await sendOnce(null)
+        if (!sent && !done) await sendOnce('127.0.0.1')
+      }
+      void sendAll()
+      tResend = setTimeout(() => { if (!done) void sendAll() }, 700) // UDP: say it twice
     })
     tDone = setTimeout(finish, 3000)
   })
