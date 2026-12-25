@@ -278,8 +278,16 @@ async function startSession(dev: Device, keys: Keys, sid: string) {
   mv.onmessage = (e) => { if (s.authed) try { input(s, JSON.parse(e.data)) } catch {} }
   setTimeout(() => { if (pc.connectionState !== 'connected') end(s) }, 30_000)
 
-  await pc.setLocalDescription(await pc.createOffer())
-  await send('offer', { sdp: pc.localDescription!.sdp, ice: iceServers })
+  try {
+    const offer = await pc.createOffer()
+    if (!sessions.has(sid)) return
+    await pc.setLocalDescription(offer)
+    if (!sessions.has(sid)) return
+    await send('offer', { sdp: pc.localDescription!.sdp, ice: iceServers })
+  } catch (err) {
+    end(s)
+    throw err
+  }
 }
 
 function end(s: Session) {
@@ -363,6 +371,7 @@ async function checkOtp(s: Session, file: RTCDataChannel, code: string) {
     return tell(s, { t: 'otp', bad: 1, ...(used ? { msg: 'Mã này đã được dùng — chờ mã kế tiếp rồi nhập lại' } : {}) })
   }
   cfg.totp.last = step
+  void save()
   s.otp = undefined
   tell(s, { t: 'otp', ok: 1 })
   await admit(s, file)

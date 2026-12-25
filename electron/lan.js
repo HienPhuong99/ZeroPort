@@ -37,9 +37,14 @@ export function start(onEnvelope, onTv) {
 
 function post(req, res, onEnvelope) {
   const chunks = []
-  let n = 0
-  req.on('data', (c) => { n += c.length; if (n > MAX_BODY) req.destroy(); else chunks.push(c) })
+  let n = 0, over = false
+  req.on('data', (c) => {
+    n += c.length
+    if (n > MAX_BODY) { over = true; req.destroy() }
+    else chunks.push(c)
+  })
   req.on('end', () => {
+    if (over || res.destroyed) return
     res.writeHead(204).end()
     try {
       const env = JSON.parse(Buffer.concat(chunks).toString())
@@ -62,6 +67,7 @@ function subscribe(d, req, res) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
   write(sub, ': zp\n\n')
   req.on('close', () => drop(sub))
+  res.on('close', () => drop(sub))
   res.on('error', () => drop(sub))
 }
 
