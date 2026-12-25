@@ -79,8 +79,12 @@ async function addPairing(text: string) {
   await render()
 }
 
+let renderGen = 0
 async function render() {
-  hosts = await listHosts()
+  const gen = ++renderGen
+  const next = await listHosts()
+  if (gen !== renderGen) return
+  hosts = next
   unwatch.splice(0).forEach((off) => off())
   const cfg = isHost ? hostCfg() : null
   const busy = isHost ? activeSessions() : []
