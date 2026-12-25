@@ -1,6 +1,7 @@
 // Electron main process: window + tray, screen-capture source selection, input injection, encrypted config.
 // The renderer (src/) does all networking and WebRTC; this process only does what a web page cannot.
 import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, session, desktopCapturer, screen, safeStorage, powerSaveBlocker, powerMonitor, clipboard, dialog, Notification } from 'electron'
+import { existsSync } from 'node:fs'
 import { readFile, mkdir, open, unlink } from 'node:fs/promises'
 import { join, dirname, basename, parse } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -19,6 +20,7 @@ const noTray = process.argv.includes('--no-tray')
 // A second profile lets two instances run side by side on one machine (testing host + controller).
 const profile = process.argv.find((a) => a.startsWith('--profile='))?.slice(10)
 if (profile) app.setPath('userData', join(app.getPath('userData'), `profile-${profile}`))
+const hadLocalState = existsSync(join(app.getPath('userData'), 'Local State'))
 
 let win, tray, quitting = false, selected = '', rect = null, awake = -1, suspendBlocker = -1
 const sendToWin = (ch, ...args) => {
@@ -187,12 +189,28 @@ ipcMain.handle('cfg:get', async (e) => {
     }
   }
   // A file that exists but cannot be read must fail loudly: returning null would mint a new identity and drop every pairing.
-  return JSON.parse(await dec(buf))
+  // Exception on Windows: Chromium flushes `Local State` lazily while `host.bin` is written immediately; if the first run
+  // died before `Local State` reached disk, a `v10`-prefixed file is permanently orphaned with a key that never existed.
+  try {
+    return JSON.parse(await dec(buf))
+  } catch (err) {
+    if (process.platform === 'win32' && !hadLocalState && buf.length >= 3 && buf[0] === 0x76 && buf[1] === 0x31 && buf[2] === 0x30) {
+      console.warn('host.bin orphaned without Local State; resetting')
+      await unlink(cfgFile()).catch(() => {})
+      return null
+    }
+    throw err
+  }
 })
 
 ipcMain.handle('cfg:set', async (e, cfg) => {
   if (!mine(e)) return
   await writeAtomic(cfgFile(), () => enc(JSON.stringify(cfg))) // a broken file would lose every pairing
+})
+
+ipcMain.handle('cfg:reset', async (e) => {
+  if (!mine(e)) return
+  await unlink(cfgFile()).catch((err) => { if (err.code !== 'ENOENT') throw err })
 })
 
 // ---- clipboard --------------------------------------------------------------------------------

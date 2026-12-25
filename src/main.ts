@@ -347,4 +347,27 @@ async function openLink() {
     if (target) openSession(target, render)
   }
 }
-boot().catch((err) => { console.error(err); app.textContent = `Lỗi khởi động: ${err?.message ?? err}` })
+function showBootError(err: unknown) {
+  console.error(err)
+  const msg = (err as any)?.message ?? String(err)
+  const canReset = isHost && typeof (window as any).zp?.cfgReset === 'function'
+  app.innerHTML = `<div class="card" style="max-width:560px;margin:48px auto">
+    <strong>Lỗi khởi động</strong>
+    <div class="sub" style="margin:10px 0;word-break:break-word">${esc(msg)}</div>
+    ${canReset ? '<div class="sub" style="margin:0 0 12px">Nếu đặt lại cấu hình máy này, các thiết bị đã ghép cặp vào máy này sẽ cần ghép cặp lại.</div>' : ''}
+    <div class="row" style="justify-content:flex-end;gap:8px">
+      ${canReset ? '<button type="button" id="boot-reset">Đặt lại cấu hình máy này</button>' : ''}
+      <button type="button" class="primary" id="boot-retry">Thử lại</button>
+    </div>
+  </div>`
+  app.querySelector<HTMLButtonElement>('#boot-retry')!.onclick = () => void runBoot()
+  app.querySelector<HTMLButtonElement>('#boot-reset')?.addEventListener('click', async () => {
+    try { await (window as any).zp.cfgReset(); void runBoot() }
+    catch (e) { showBootError(e) }
+  })
+}
+
+function runBoot() {
+  return boot().catch(showBootError)
+}
+void runBoot()

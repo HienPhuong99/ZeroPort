@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('zp', {
   platform: process.platform,
   cfgGet: () => ipcRenderer.invoke('cfg:get'),
   cfgSet: (cfg) => ipcRenderer.invoke('cfg:set', cfg),
+  cfgReset: () => ipcRenderer.invoke('cfg:reset'),
   hostname: () => ipcRenderer.invoke('hostname'),
   input: (m) => ipcRenderer.send('input', m),
   sessionCount: (n) => ipcRenderer.send('sessions', n),

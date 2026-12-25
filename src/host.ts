@@ -109,9 +109,11 @@ export async function hostStats() {
 }
 
 export async function startHost(changed: () => void) {
-  cfg = (await zp.cfgGet()) ?? { hostId: b64(rand(16)), name: await zp.hostname(), devices: [] }
+  const loaded = await zp.cfgGet()
+  cfg = loaded ?? { hostId: b64(rand(16)), name: await zp.hostname(), devices: [] }
+  const hadOpenLog = !!cfg.log?.some((e) => e.to === undefined)
   cfg.log?.forEach((e) => (e.to ??= 0)) // still open from before a crash/quit: end time unknown
-  await save()
+  if (hadOpenLog) await save()
   onChange = changed
   sig = link(cfg.hostId, { name: cfg.name })
   sig.onMsg((env) => void onSignal(env).catch(console.error))
