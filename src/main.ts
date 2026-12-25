@@ -1,7 +1,7 @@
 // Home screen: paired hosts (controller role) and, inside the desktop app, this machine's host panel.
 import './style.css'
 import qrcode from 'qrcode-generator'
-import { link } from './signal'
+import { link, unlink } from './signal'
 import { deriveKeys, parsePairing } from './proto'
 import { listHosts, removeHost, saveHost, type HostEntry } from './store'
 import { activeSessions, castInfo, castStop, castTo, findTvs, hostCfg, hostStats, installUpdate, isHost, newPairing, revoke, startHost, totpBegin, totpDisable, totpEnable, updateInfo, updateSettings, type LogEntry } from './host'
@@ -160,7 +160,7 @@ app.addEventListener('click', async (e) => {
     const name = await ask('Tên máy', host.name)
     if (name) { await saveHost({ ...host, name }, 'name'); await render() }
   } else if (act === 'remove' && host) {
-    if (confirm(`Xoá “${host.name}” khỏi danh sách? Muốn kết nối lại phải ghép cặp lại.`)) { await removeHost(host.hostId); await render() }
+    if (confirm(`Xoá “${host.name}” khỏi danh sách? Muốn kết nối lại phải ghép cặp lại.`)) { await removeHost(host.hostId); unlink(host.hostId); await render() }
   } else if (act === 'revoke' && devId) {
     if (confirm('Thu hồi quyền của thiết bị này? Nó sẽ bị ngắt và không kết nối lại được.')) await revoke(devId)
   } else if (act === 'update') {

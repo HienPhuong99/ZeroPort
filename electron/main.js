@@ -20,6 +20,18 @@ const profile = process.argv.find((a) => a.startsWith('--profile='))?.slice(10)
 if (profile) app.setPath('userData', join(app.getPath('userData'), `profile-${profile}`))
 
 let win, tray, quitting = false, selected = '', rect = null, awake = -1, suspendBlocker = -1
+const sendToWin = (ch, ...args) => {
+  if (win && !win.isDestroyed() && !win.webContents?.isDestroyed?.()) win.webContents.send(ch, ...args)
+}
+const truncateUtf8 = (s, maxBytes) => {
+  let out = '', n = 0
+  for (const ch of s) {
+    const b = Buffer.byteLength(ch)
+    if (n + b > maxBytes) break
+    out += ch; n += b
+  }
+  return out
+}
 
 // Real LAN addresses in ICE candidates instead of mDNS names: with no Internet there is no STUN, and a phone may not
 // resolve .local names, so a plain host candidate is the only way the two can find each other.
@@ -100,7 +112,7 @@ function start() {
     }
   })
 
-  void lan.start((env) => { if (win && !win.isDestroyed()) win.webContents.send('lan', env) }, cast.serve)
+  void lan.start((env) => sendToWin('lan', env), cast.serve)
   suspendBlocker = powerSaveBlocker.start('prevent-app-suspension') // a sleeping host is an unreachable host
   screen.on('display-metrics-changed', () => { rect = null })
   screen.on('display-removed', (_e, d) => {
@@ -109,8 +121,8 @@ function start() {
     if (String(d.id) === selected) selected = String(screen.getPrimaryDisplay().id)
   })
   // The lock screen lives on a desktop this process cannot capture or control; tell viewers why the picture froze.
-  powerMonitor.on('lock-screen', () => { if (win && !win.isDestroyed()) win.webContents.send('locked', true) })
-  powerMonitor.on('unlock-screen', () => { if (win && !win.isDestroyed()) win.webContents.send('locked', false) })
+  powerMonitor.on('lock-screen', () => sendToWin('locked', true))
+  powerMonitor.on('unlock-screen', () => sendToWin('locked', false))
 }
 
 // Bounds of the shared display in the units the OS input APIs want (see electron/input.js).
@@ -184,10 +196,13 @@ ipcMain.handle('file:open', async (e, name) => {
   if (!mine(e)) return
   const dirOut = join(app.getPath('downloads'), 'ZeroPort')
   await mkdir(dirOut, { recursive: true })
-  const clean = basename(String(name).replace(/[/\\<>:"|?*\x00-\x1f]/g, '_'))
+  const clean = basename(String(name).replace(/[/\\<>:"|?*\x00-\x1f]/g, '_')).replace(/[. ]+$/, '').trim()
   const parsed = parse(clean)
-  const stem = !parsed.name || parsed.name === '.' || parsed.name === '..' || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(parsed.name) ? 'file' : parsed.name
-  const ext = parsed.ext === '.' ? '' : parsed.ext
+  const rawExt = parsed.ext === '.' ? '' : parsed.ext.replace(/[. ]+$/, '')
+  const ext = Buffer.byteLength(rawExt) <= 32 ? rawExt : ''
+  const rawStem = parsed.name.replace(/[. ]+$/, '').trim()
+  const baseStem = !rawStem || rawStem === '.' || rawStem === '..' || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(rawStem) ? 'file' : rawStem
+  const stem = truncateUtf8(baseStem, 180 - Buffer.byteLength(ext)) || 'file'
   for (let i = 0; ; i++) { // never overwrite: "a.txt", "a (1).txt", ...
     const path = join(dirOut, `${stem}${i ? ` (${i})` : ''}${ext}`)
     try { incoming.set(++nextId, { fh: await open(path, 'wx'), path }); return nextId } catch (err) { if (err.code !== 'EEXIST') throw err }
@@ -257,16 +272,16 @@ ipcMain.handle('sys:kill', guard((pid) => sys.kill(pid)))
 ipcMain.handle('sys:privacy', guard((on) => sys.privacy(!!on)))
 ipcMain.handle('sys:macs', guard(() => sys.macs()))
 ipcMain.handle('sys:wake', guard((list) => sys.wake(list)))
-ipcMain.handle('term:open', guard((id) => sys.termOpen(String(id), (kind, data) => win?.webContents.send('term', String(id), kind, data))))
+ipcMain.handle('term:open', guard((id) => sys.termOpen(String(id), (kind, data) => sendToWin('term', String(id), kind, data))))
 ipcMain.on('term:write', (e, id, s) => { if (mine(e)) sys.termWrite(String(id), s) })
 ipcMain.on('term:close', (e, id) => { if (mine(e)) sys.termClose(String(id)) })
 
 const displayBounds = () => (screen.getAllDisplays().find((x) => String(x.id) === selected) ?? screen.getPrimaryDisplay()).bounds
 ipcMain.handle('sys:annotate', guard((msg) => sys.annotate(msg, displayBounds())))
-ipcMain.on('tcp:host:open', (e, sid, id, port) => { if (mine(e)) sys.tcpHostOpen(String(sid), id >>> 0, port | 0, (kind, cid, data) => win?.webContents.send('tcp:host', String(sid), kind, cid, data)) })
+ipcMain.on('tcp:host:open', (e, sid, id, port) => { if (mine(e)) sys.tcpHostOpen(String(sid), id >>> 0, port | 0, (kind, cid, data) => sendToWin('tcp:host', String(sid), kind, cid, data)) })
 ipcMain.handle('tcp:host:send', guard((sid, id, buf) => sys.tcpHostSend(String(sid), id >>> 0, buf)))
 ipcMain.on('tcp:host:drop', (e, sid, id) => { if (mine(e)) sys.tcpHostDrop(String(sid), id >>> 0) })
-ipcMain.handle('tcp:ctl:listen', guard((sid, lp, rp) => sys.tcpListen(String(sid), lp | 0, rp | 0, (kind, cid, data) => win?.webContents.send('tcp:ctl', String(sid), kind, cid, data))))
+ipcMain.handle('tcp:ctl:listen', guard((sid, lp, rp) => sys.tcpListen(String(sid), lp | 0, rp | 0, (kind, cid, data) => sendToWin('tcp:ctl', String(sid), kind, cid, data))))
 ipcMain.on('tcp:ctl:unlisten', (e, sid, lp) => { if (mine(e)) sys.tcpUnlisten(String(sid), lp | 0) })
 ipcMain.handle('tcp:ctl:send', guard((sid, id, buf) => sys.tcpCtlSend(String(sid), id >>> 0, buf)))
 ipcMain.on('tcp:ctl:drop', (e, sid, id) => { if (mine(e)) sys.tcpCtlDrop(String(sid), id >>> 0) })
@@ -288,7 +303,7 @@ ipcMain.on('lan:send', (e, env) => { if (mine(e)) lan.send(env) })
 ipcMain.handle('lan:addrs', guard(() => lan.addrs()))
 
 // ---- cast to TV (electron/cast.js): the renderer records the capture, this process serves it to the TV ------------
-const recorder = { begin: (id) => win?.webContents.send('cast', 'begin', id), end: (id) => win?.webContents.send('cast', 'end', id) }
+const recorder = { begin: (id) => sendToWin('cast', 'begin', id), end: (id) => sendToWin('cast', 'end', id) }
 ipcMain.handle('cast:find', guard(() => cast.find()))
 ipcMain.handle('cast:start', guard((id) => cast.start(String(id), lan.listening(), recorder)))
 ipcMain.handle('cast:stop', guard(() => cast.stop()))
