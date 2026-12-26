@@ -87,7 +87,18 @@ function start() {
       },
     }
   })
+  // The page holds on to a recording or a file under way (beforeunload in src/view.ts). Electron shows nothing by itself:
+  // unanswered, the window would just not close. Quitting always goes through.
+  win.webContents.on('will-prevent-unload', (e) => { if (quitting) e.preventDefault() })
   win.webContents.on('did-create-window', (child) => {
+    child.webContents.on('will-prevent-unload', async (e) => {
+      if (quitting) return e.preventDefault()
+      const { response } = await dialog.showMessageBox(child, {
+        type: 'warning', title: 'ZeroPort', buttons: ['Đóng luôn', 'Ở lại'], defaultId: 1, cancelId: 1, noLink: true,
+        message: 'Đang ghi hình hoặc truyền tệp. Đóng bây giờ thì phần đang dở sẽ mất.',
+      })
+      if (response === 0 && !child.isDestroyed()) child.destroy()
+    })
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     // The child's first load is itself a navigation: blocking everything left the window blank. Only our own page may load.
     child.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(baseUrl)) e.preventDefault() })

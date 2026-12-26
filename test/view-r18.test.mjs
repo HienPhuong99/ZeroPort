@@ -395,3 +395,20 @@ test('Android TV: OK reaches the host, Back goes to the toolbar and Down returns
     barDo('close')
   } finally { document.activeElement = null; delete globalThis.zpAndroid }
 })
+
+test('closing the tab asks first while a recording runs, and only then', () => {
+  reset()
+  const Rec = globalThis.MediaRecorder
+  globalThis.MediaRecorder = class { state = 'recording'; start() {} stop() { this.state = 'inactive' } }
+  try {
+    openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+    for (const e of Object.values(els)) e.srcObject = {}
+    const asks = () => { let n = 0; winDispatch('beforeunload', { preventDefault: () => n++ }); return n }
+    assert.equal(asks(), 0)
+    menuDo('rec')
+    assert.equal(asks(), 1)
+    menuDo('rec')
+    assert.equal(asks(), 0)
+    barDo('close')
+  } finally { globalThis.MediaRecorder = Rec }
+})
