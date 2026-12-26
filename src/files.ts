@@ -22,7 +22,7 @@ export type Reader = (offset: number, length: number) => Promise<ArrayBuffer | U
 export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: number) => Promise<Sink>, progress: Progress, failed?: (name: string, err: any) => void) {
   ch.binaryType = 'arraybuffer'
   ch.bufferedAmountLowThreshold = HIGH / 2
-  let rx: { name: string; size: number; got: number; sink: Sink } | null = null
+  let rx: { name: string; size: number; got: number; sink: Sink; stopped?: boolean } | null = null
   let name = ''
   // ponytail: chunks queue in memory if the disk is slower than the network; add receiver acks if that ever happens.
   let chain: Promise<unknown> = Promise.resolve()
@@ -54,15 +54,17 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
       const done = rx; rx = null
       await done.sink.close(done.got === done.size)
       progress('down', done.name, done.got, done.size)
-    } else progress('down', rx.name, rx.got, rx.size)
+    } else if (!rx.stopped) progress('down', rx.name, rx.got, rx.size)
   }
 
-  let sending: Promise<unknown> = Promise.resolve(), queued = 0
+  let sending: Promise<unknown> = Promise.resolve(), queued = 0, stops = 0
   /** Queues one file; resolves when its last byte has been handed to the channel. */
   const send = (name: string, size: number, read: Reader) => {
     queued++
+    const mine = stops, check = () => { if (mine !== stops) throw Object.assign(new Error('đã dừng'), { stopped: true }) }
     return (sending = sending.catch(() => {}).then(async () => {
       if (ch.readyState !== 'open') throw new Error('channel closed')
+      check()
       ch.send(JSON.stringify({ name, size }))
       try {
         for (let at = 0, n; at < size; at += n) {
@@ -72,6 +74,7 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
           for (let o = 0; o < block.length; o += CHUNK) {
             if (ch.bufferedAmount > HIGH) await drained(ch)
             if (ch.readyState !== 'open') throw new Error('channel closed')
+            check()
             const chunk = block.subarray(o, o + CHUNK)
             ch.send(chunk)
             progress('up', name, at + o + chunk.length, size)
@@ -84,7 +87,14 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
       progress('up', name, size, size)
     }).finally(() => queued--))
   }
-  return { send, busy: () => !!rx || queued > 0 }
+  /** Ends the file being sent and drops the queued ones; with `incoming` also the one arriving: its remaining bytes are ignored. */
+  const stop = (incoming = false) => {
+    stops++
+    if (!incoming) return
+    if (rx) rx.stopped = true // no more progress from what is still queued
+    chain = chain.then(async () => { const r = rx; rx = null; await r?.sink.close(false).catch(() => {}) })
+  }
+  return { send, stop, busy: () => !!rx || queued > 0 }
 }
 
 const zp = (globalThis as any).zp

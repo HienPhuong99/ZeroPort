@@ -166,3 +166,28 @@ test('a transfer is busy from the first byte to the last, in both directions, al
   await assert.rejects(tx.send('b.bin', 10, async () => { throw new Error('gone') }))
   assert.equal(tx.busy(), false)
 })
+
+test('stop() ends the file being sent and the queued ones, drops the arriving one, and the next file arrives whole', async () => {
+  const [aCh, bCh] = mockPair(), saved = [], failed = []
+  const sink = (log) => async (name) => { let n = 0; return { write: async (c) => { n += c.byteLength }, close: async (ok) => log.push([name, ok, ok ? n : 0]) } }
+  const a = makeTransfer(aCh, sink([]), () => {}), b = makeTransfer(bCh, sink(saved), () => {}, (name, e) => failed.push([name, e.message]))
+  const settle = () => new Promise((r) => setTimeout(r, 30))
+  let reads = 0
+  const read = async (o, n) => { if (++reads === 2) a.stop(); return new Uint8Array(n) }
+  const sends = [a.send('big', 5e6, read), a.send('queued', 10, read)]
+  for (const s of sends) await assert.rejects(s, { stopped: true })
+  await settle()
+  assert.deepEqual([saved, failed, a.busy()], [[['big', false, 0]], [['big', 'bên gửi dừng giữa chừng']], false])
+
+  let go
+  const slow = a.send('late', 40_000, async (o, n) => { if (o) await new Promise((r) => { go = r }); return new Uint8Array(n) })
+  await settle()
+  b.stop(true) // the receiver's user; an older sender goes on
+  await settle()
+  assert.deepEqual([saved.at(-1), b.busy()], [['late', false, 0], false])
+  go(); await slow
+  await a.send('next', 40_000, async (o, n) => new Uint8Array(n))
+  await settle()
+  assert.deepEqual(saved.at(-1), ['next', true, 40_000])
+  assert.equal(saved.length, 3)
+})
