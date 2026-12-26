@@ -470,12 +470,15 @@ const handlers: Record<string, (s: Session, m: Ctl) => unknown> = {
     const files = await zp.filePick()
     try {
       for (const f of files) { // one that cannot be read must not hold back the others
-        await (f.error ? Promise.reject(new Error(f.error)) : s.files!.send(f.name, f.size, (o, n) => zp.fileRead(f.id, o, n)))
-          .catch((e: any) => tell(s, { t: 'note', s: `Máy chủ không gửi được “${f.name}”: ${e?.message ?? e}`, ms: 10_000 }))
+        try { await (f.error ? Promise.reject(new Error(f.error)) : s.files!.send(f.name, f.size, (o, n) => zp.fileRead(f.id, o, n))) } catch (e: any) {
+          if (e?.stopped) break
+          tell(s, { t: 'note', s: `Máy chủ không gửi được “${f.name}”: ${e?.message ?? e}`, ms: 10_000 })
+        }
       }
     }
     finally { for (const f of files) if (!f.error) void zp.fileDone(f.id) } // also the ones never sent because the viewer left
   },
+  pullStop: (s) => s.files?.stop(),
   /** lock | logoff | restart | shutdown — the controller asks for confirmation before sending. */
   async power(s, m) {
     try { await zp.power(String(m.cmd)); tell(s, { t: 'note', s: 'Đã gửi lệnh' }) } catch (e: any) { tell(s, { t: 'note', s: `Lệnh thất bại: ${e?.message ?? e}` }) }

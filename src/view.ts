@@ -124,9 +124,11 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     clearTimeout(noteTimer)
     if (ms) noteTimer = window.setTimeout(() => (note.hidden = true), ms)
   }
-  let fails = '', failsUntil = 0
+  const CUT = 'bên gửi dừng giữa chừng' // as files.ts words it, also inside the host's note
+  let fails = '', failsUntil = 0, stoppedAt = 0
   /** A file that failed: progress of the other files must not wipe the message before it can be read. */
   function sayFail(text: string, ms = 8000) {
+    if (text.includes(CUT) && Date.now() - stoppedAt < 3000) return // what our own user just stopped is no failure
     fails = Date.now() < failsUntil ? `${fails} · ${text}` : text
     failsUntil = Date.now() + ms
     say(fails, ms)
@@ -182,7 +184,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
           const pct = size ? Math.floor((done / size) * 100) : 100
           sayProgress(`${dir === 'up' ? '↑' : '↓'} ${name} ${pct}%${done >= size && dir === 'down' ? ' — đã lưu' : ''}`, done >= size ? 4000 : 0)
         },
-        (name) => sayFail(name ? `↓ ${name} — lưu thất bại` : '↓ Nhận tệp thất bại'),
+        (name, err) => sayFail(name ? `↓ ${name} — ${err?.message === CUT ? CUT : 'lưu thất bại'}` : '↓ Nhận tệp thất bại'),
       )
     },
     tcp(ch) {
@@ -537,7 +539,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   // ---- files, screenshot, recording ----------------------------------------------------------------
   function upload(list: FileList | null | undefined) {
     if (!files) return say('Chưa kết nối xong')
-    for (const f of list ?? []) void files.send(f.name, f.size, (o, n) => f.slice(o, o + n).arrayBuffer()).catch(() => sayFail(`Gửi ${f.name} thất bại`))
+    for (const f of list ?? []) void files.send(f.name, f.size, (o, n) => f.slice(o, o + n).arrayBuffer()).catch((e) => { if (!e?.stopped) sayFail(`Gửi ${f.name} thất bại`) })
   }
   pick.addEventListener('change', () => { upload(pick.files); pick.value = '' }, sig)
   stage.addEventListener('dragover', (e) => e.preventDefault(), sig)
@@ -848,7 +850,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
       return `<button data-q="${q}"${q === (qName || 'Cân bằng') ? ' class="on"' : ''}>${q}</button>`
     }).join('')
     else if (kind === 'screen') menu.innerHTML = displays.map((d) => `<button data-d="${esc(d.id)}" class="${d.id === display ? 'on' : ''}">${esc(d.label)}</button>`).join('')
-    else if (kind === 'more') menu.innerHTML = MORE.map(([a, l]) => {
+    else if (kind === 'more') menu.innerHTML = (files?.busy() ? '<button data-m="stop" class="span2 danger">Dừng truyền tệp</button>' : '') + MORE.map(([a, l]) => {
       const label = a === 'rec' && rec ? 'Dừng ghi' : a === 'privacy' && privacyOn ? 'Tắt chế độ riêng tư' : a === 'game' && game ? 'Tắt chuột game' : l
       return `<button data-m="${a}" class="span2">${label}</button>`
     }).join('') + (update?.available ? `<button data-m="update" class="span2">Cập nhật máy chủ ${esc(update.current)} → ${esc(update.latest)}</button>` : '')
@@ -877,6 +879,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     }
     else if (b.dataset.d) remote.send({ t: 'display', id: b.dataset.d })
     else if (b.dataset.m === 'send') pick.click()
+    else if (b.dataset.m === 'stop') { stoppedAt = Date.now(); files?.stop(true); remote.send({ t: 'pullStop' }); say('Đã dừng truyền tệp') }
     else if (b.dataset.m === 'pull') { remote.send({ t: 'pull' }); say('Hộp chọn tệp đang mở trên máy chủ — chọn tệp ở đó') }
     else if (b.dataset.m === 'clipUp') void pushClip(true)
     else if (b.dataset.m === 'clipDown') {
