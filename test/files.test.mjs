@@ -149,3 +149,20 @@ test('a file is read in large blocks and still sent in small messages', async ()
   assert.ok(chunks.every((c) => c.length <= 16384))
   assert.ok(reads.length <= 4 && Math.max(...reads) <= 1 << 20, String(reads)) // the desktop app refuses more than 1 MB at once
 })
+
+test('a transfer is busy from the first byte to the last, in both directions, also when it fails', async () => {
+  const [txCh, rxCh] = mockPair()
+  let saved
+  const done = new Promise((res) => (saved = res)), sink = { write: async () => {}, close: async () => saved() }
+  const rx = makeTransfer(rxCh, async () => sink, () => { if (rx.busy()) seen = true }), tx = makeTransfer(txCh, async () => sink, () => {})
+  let seen = false
+  assert.deepEqual([tx.busy(), rx.busy()], [false, false])
+  const sent = tx.send('a.bin', 40_000, async (o, n) => new Uint8Array(n))
+  assert.equal(tx.busy(), true)
+  await sent
+  await done
+  await new Promise((r) => setImmediate(r))
+  assert.deepEqual([seen, tx.busy(), rx.busy()], [true, false, false])
+  await assert.rejects(tx.send('b.bin', 10, async () => { throw new Error('gone') }))
+  assert.equal(tx.busy(), false)
+})

@@ -15,6 +15,8 @@ let sent = []
 let trayInstance = null
 let lanCb = null
 
+const wcHandlers = new Map()
+let afterQuit
 globalThis.__zpMainMock = {
   electron: {
     app: {
@@ -33,7 +35,7 @@ globalThis.__zpMainMock = {
     BrowserWindow: class {
       constructor() {
         this.webContents = {
-          on() {},
+          on: (ev, fn) => { wcHandlers.set(ev, fn) },
           setWindowOpenHandler() {},
           send: (ch, v) => { if (winDestroyed) throw new Error('Object has been destroyed'); sent.push([ch, v]) },
         }
@@ -101,6 +103,20 @@ registerHooks({
 await import('../electron/main.js')
 await new Promise((r) => setImmediate(r))
 
+test('an extra window with work under way asks before it closes; quitting never waits', async () => {
+  const on = new Map(), { dialog } = globalThis.__zpMainMock.electron, before = dialog.showMessageBox
+  let answer = 1, asked = 0, closed = 0
+  dialog.showMessageBox = async () => { asked++; return { response: answer } }
+  try {
+    wcHandlers.get('did-create-window')({ webContents: { on: (ev, fn) => on.set(ev, fn), setWindowOpenHandler() {} }, isDestroyed: () => false, destroy: () => closed++ })
+    const close = async (handlers = on) => { let through = false; await handlers.get('will-prevent-unload')({ preventDefault: () => (through = true) }); return through }
+    assert.deepEqual([await close(), asked, closed], [false, 1, 0]) // stay
+    answer = 0
+    assert.deepEqual([await close(), asked, closed], [false, 2, 1]) // close anyway
+    afterQuit = async () => assert.deepEqual([await close(), await close(wcHandlers), asked], [true, true, 2])
+  } finally { dialog.showMessageBox = before }
+})
+
 test('before-quit destroys tray icon and stops both powerSaveBlockers cleanly', () => {
   assert.ok(trayInstance, 'tray created on ready')
   assert.equal(trayInstance.destroyed, false)
@@ -134,3 +150,5 @@ test('before-quit destroys tray icon and stops both powerSaveBlockers cleanly', 
   assert.doesNotThrow(() => setSessions({ sender: winWebContents }, 1))
   assert.equal(trayInstance.destroyCalls, 1)
 })
+
+test('after quit began, no window holds the app back', () => afterQuit())

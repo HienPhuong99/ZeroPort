@@ -57,10 +57,11 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
     } else progress('down', rx.name, rx.got, rx.size)
   }
 
-  let sending: Promise<unknown> = Promise.resolve()
+  let sending: Promise<unknown> = Promise.resolve(), queued = 0
   /** Queues one file; resolves when its last byte has been handed to the channel. */
-  const send = (name: string, size: number, read: Reader) =>
-    (sending = sending.catch(() => {}).then(async () => {
+  const send = (name: string, size: number, read: Reader) => {
+    queued++
+    return (sending = sending.catch(() => {}).then(async () => {
       if (ch.readyState !== 'open') throw new Error('channel closed')
       ch.send(JSON.stringify({ name, size }))
       try {
@@ -81,8 +82,9 @@ export function makeTransfer(ch: RTCDataChannel, open: (name: string, size: numb
         throw err
       }
       progress('up', name, size, size)
-    }))
-  return { send }
+    }).finally(() => queued--))
+  }
+  return { send, busy: () => !!rx || queued > 0 }
 }
 
 const zp = (globalThis as any).zp

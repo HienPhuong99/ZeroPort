@@ -559,6 +559,9 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     say('● Đang ghi hình — vào Thêm → Dừng ghi để lưu')
   }
 
+  // Closing the tab or the extra window now would lose the recording or cut the file: the browser asks first (in the app: main.js).
+  addEventListener('beforeunload', (e) => { if (rec || files?.busy()) { e.preventDefault(); e.returnValue = true } }, sig)
+
   // ---- M4 panels: power, sysinfo, terminal, Wake-on-LAN -------------------------------------------
   let termActive = false
   let panelKind: '' | 'power' | 'info' | 'term' | 'wol' | 'tv' | 'tcp' = ''
