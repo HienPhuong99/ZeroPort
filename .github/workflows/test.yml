@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm }
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '21' }
+        with: { distribution: temurin, java-version: '21', cache: gradle } # Maven Central answers 429 at times
       - run: npm ci --ignore-scripts
       - run: npx vite build && npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew --no-daemon testDebugUnitTest assembleDebug
