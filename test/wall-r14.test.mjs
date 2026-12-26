@@ -92,3 +92,20 @@ test('pressing Space on a wall tile prevents default scroll and triggers onPick'
   assert.equal(prevented, true, 'Space key must call preventDefault()')
   assert.equal(picked, host)
 })
+
+test('a connected tile without a picture says so instead of showing online', () => {
+  createdRemotes = []
+  currentTiles = [makeTile()]
+  const { video, stat, dot } = currentTiles[0]
+  video.videoWidth = 0
+  openWall([{ hostId: 'a', devId: '1', name: 'PC A' }], () => {}, () => {})
+  createdRemotes[0].on.state('connected')
+  assert.equal(stat.textContent, 'Chưa có hình')
+  assert.equal(dot.className, 'dot wait')
+
+  video.videoWidth = 960
+  video.onresize()
+  assert.equal(stat.textContent, 'Trực tuyến')
+  assert.equal(dot.className, 'dot on')
+  fakeCloseBtn.onclick()
+})

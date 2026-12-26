@@ -386,6 +386,7 @@ button.sw::before { content: ""; display: block; width: 14px; height: 14px; marg
 }
 .wtile:active { transform: scale(0.98); }
 .wtile video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.wtile:has(.dot:not(.on)) video { opacity: 0.3; } /* the last picture of a machine that is gone must not look live */
 .wcap {
   position: absolute;
   inset: auto 8px 8px 8px;

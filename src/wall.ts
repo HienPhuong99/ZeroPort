@@ -33,9 +33,11 @@ export function openWall(hosts: HostEntry[], onPick: (h: HostEntry) => void, onC
     let conn: ConnState = 'connecting', detail = '', locked = false
     const paint = () => {
       const lockedNow = conn === 'connected' && locked
-      stat.textContent = lockedNow ? 'Màn hình khoá' : detail || { connecting: 'Đang kết nối…', connected: 'Trực tuyến', offline: 'Ngoại tuyến', rejected: 'Bị từ chối', closed: 'Đã đóng', otp: 'Cần mã 2FA — bấm để mở' }[conn]
-      dot.className = `dot ${conn === 'connected' && !locked ? 'on' : conn === 'connecting' ? 'wait' : ''}`
+      const blank = conn === 'connected' && !locked && video.videoWidth === 0 // e.g. the host may not record its screen
+      stat.textContent = lockedNow ? 'Màn hình khoá' : blank ? 'Chưa có hình' : detail || { connecting: 'Đang kết nối…', connected: 'Trực tuyến', offline: 'Ngoại tuyến', rejected: 'Bị từ chối', closed: 'Đã đóng', otp: 'Cần mã 2FA — bấm để mở' }[conn]
+      dot.className = `dot ${blank || conn === 'connecting' ? 'wait' : conn === 'connected' && !locked ? 'on' : ''}`
     }
+    video.onresize = video.onemptied = paint
     r = connect(h, {
       state(s, d) {
         conn = s; detail = d ?? ''
