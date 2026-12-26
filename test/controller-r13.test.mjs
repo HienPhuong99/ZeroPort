@@ -237,3 +237,18 @@ test('a 2FA prompt whose session has ended asks again at once and says why', asy
     r.close()
   }
 })
+
+test('a browser without WebRTC is told so, instead of trying for ever', async () => {
+  sentEnvs.length = 0
+  const states = [], PC = globalThis.RTCPeerConnection
+  let r
+  delete globalThis.RTCPeerConnection
+  try {
+    r = connect(await makeHost(), { state: (...s) => states.push(s), stream() {}, ctl() {}, file() {} })
+    await sleep(20)
+    assert.equal(states.length, 1)
+    assert.equal(states[0][0], 'rejected')
+    assert.match(states[0][1], /WebRTC/)
+    assert.equal(sentEnvs.filter((e) => e.t === 'hello').length, 0)
+  } finally { r?.close(); globalThis.RTCPeerConnection = PC }
+})
