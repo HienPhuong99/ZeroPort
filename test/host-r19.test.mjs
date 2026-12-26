@@ -291,3 +291,23 @@ test('a viewer is told whether this computer has sound to send', async () => {
     assert.equal(await told(), false)
   } finally { media.getDisplayMedia = good }
 })
+
+test('viewers are told when the capture dies and when it is back', async () => {
+  const media = navigator.mediaDevices, good = media.getDisplayMedia, warn = console.warn
+  console.warn = () => {}
+  let cap
+  try {
+    media.getDisplayMedia = async () => (cap = grabbed())
+    pcs = []
+    const s = await authSession(), said = () => s.ctl.sent.map((x) => JSON.parse(x)).filter((m) => typeof m.picture === 'boolean').map((m) => m.picture)
+    await until(() => said().length, 'first picture')
+    media.getDisplayMedia = async () => { throw new Error('no screen') }
+    cap.getVideoTracks()[0].stop(); cap.getVideoTracks()[0].onended()
+    await until(() => said().at(-1) === false, 'told that it is gone')
+    media.getDisplayMedia = async () => (cap = grabbed())
+    for (let k = 0; k < 70 && !said().at(-1); k++) await sleep(100) // tried again every 5 s
+    assert.deepEqual(said(), [true, false, true])
+    await sendToHost(s.sid, 'bye', {})
+    await until(() => s.pc.closed, 'closed')
+  } finally { media.getDisplayMedia = good; console.warn = warn }
+})

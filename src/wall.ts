@@ -30,10 +30,10 @@ export function openWall(hosts: HostEntry[], onPick: (h: HostEntry) => void, onC
     const stat = tile.querySelector('.wstat')!
     const dot = tile.querySelector('.dot')!
     let r: Remote | null = null
-    let conn: ConnState = 'connecting', detail = '', locked = false
+    let conn: ConnState = 'connecting', detail = '', locked = false, lost = false
     const paint = () => {
       const lockedNow = conn === 'connected' && locked
-      const blank = conn === 'connected' && !locked && video.videoWidth === 0 // e.g. the host may not record its screen
+      const blank = conn === 'connected' && !locked && (lost || video.videoWidth === 0) // e.g. the host may not record its screen
       stat.textContent = lockedNow ? 'Màn hình khoá' : blank ? 'Chưa có hình' : detail || { connecting: 'Đang kết nối…', connected: 'Trực tuyến', offline: 'Ngoại tuyến', rejected: 'Bị từ chối', closed: 'Đã đóng', otp: 'Cần mã 2FA — bấm để mở' }[conn]
       dot.className = `dot ${blank || conn === 'connecting' ? 'wait' : conn === 'connected' && !locked ? 'on' : ''}`
     }
@@ -41,7 +41,7 @@ export function openWall(hosts: HostEntry[], onPick: (h: HostEntry) => void, onC
     r = connect(h, {
       state(s, d) {
         conn = s; detail = d ?? ''
-        if (s !== 'connected') locked = false
+        if (s !== 'connected') locked = lost = false
         paint()
         if (s === 'connected') queueMicrotask(() => r?.send({ t: 'quality', kbps: 1200, fps: 15, scale: 2, smooth: true }))
       },
@@ -49,6 +49,7 @@ export function openWall(hosts: HostEntry[], onPick: (h: HostEntry) => void, onC
       file() {},
       ctl(m) {
         if (m.t === 'state' && typeof m.locked === 'boolean') { locked = m.locked; paint() }
+        if (m.t === 'state' && typeof m.picture === 'boolean') { lost = !m.picture; paint() }
       },
     })
     tile.onclick = () => { teardown(); onPick(h) }

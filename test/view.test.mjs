@@ -300,3 +300,20 @@ test('turning the sound on says so when the host has none, and only then', (t) =
   lastConnectOn.ctl({ t: 'state', audio: true })
   assert.equal(on(), '')
 })
+
+test('a picture the host has lost is covered until it is back', (t) => {
+  reset()
+  t.after(() => barDo('close'))
+  openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+  els.video.videoWidth = 1920
+  lastConnectOn.state('connected')
+  assert.equal(els['#veil'].hidden, true)
+  lastConnectOn.ctl({ t: 'state', picture: false })
+  assert.equal(els['#veil'].hidden, false)
+  assert.match(els['#veil-msg'].textContent, /mất hình/)
+  lastConnectOn.ctl({ t: 'state', picture: true })
+  assert.equal(els['#veil'].hidden, true)
+  lastConnectOn.ctl({ t: 'state', picture: false })
+  lastConnectOn.state('connected') // a new connection starts afresh; hosts up to 0.2.6 never say
+  assert.equal(els['#veil'].hidden, true)
+})

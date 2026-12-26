@@ -109,3 +109,16 @@ test('a connected tile without a picture says so instead of showing online', () 
   assert.equal(dot.className, 'dot on')
   fakeCloseBtn.onclick()
 })
+
+test('a tile whose host lost its picture says so', () => {
+  createdRemotes = []
+  currentTiles = [makeTile()]
+  currentTiles[0].video.videoWidth = 960
+  openWall([{ hostId: 'a', devId: '1', name: 'PC A' }], () => {}, () => {})
+  createdRemotes[0].on.state('connected')
+  createdRemotes[0].on.ctl({ t: 'state', picture: false })
+  assert.equal(currentTiles[0].stat.textContent, 'Chưa có hình')
+  createdRemotes[0].on.ctl({ t: 'state', picture: true })
+  assert.equal(currentTiles[0].stat.textContent, 'Trực tuyến')
+  fakeCloseBtn.onclick()
+})
