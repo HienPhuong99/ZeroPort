@@ -286,7 +286,13 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
   }
   // Unknown (nothing moved from here yet, or game mouse) = wherever the host's pointer is.
   const at = () => (owed && !game ? { x: cur.x, y: cur.y } : {})
-  const press = (b: 0 | 1 | 2, d: 0 | 1, p = at()) => act({ t: 'mb', b, d, ...p })
+  // Nobody can see what a click would hit while there is no picture. Moves and keys still go: they wake a sleeping display.
+  const pressed = new Set<0 | 1 | 2>()
+  const press = (b: 0 | 1 | 2, d: 0 | 1, p = at()) => {
+    if (d ? picLost : !pressed.delete(b)) return
+    if (d) pressed.add(b)
+    act({ t: 'mb', b, d, ...p })
+  }
   const click = (b: 0 | 1 | 2) => { const p = at(); press(b, 1, p); press(b, 0, p) }
 
   // ---- mouse / pen: direct, or relative while the pointer is locked (game mouse) -------------------
