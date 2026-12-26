@@ -6,13 +6,13 @@ ZeroPort là công cụ điều khiển máy tính từ xa cho cá nhân, mã ho
 
 ## 1. Cài đặt trên các thiết bị
 
-Tải bản cài đặt mới nhất tại: https://github.com/HienPhuong99/ZeroPort/releases/tag/v0.2.0
+Tải bản cài đặt mới nhất tại: https://github.com/HienPhuong99/ZeroPort/releases/latest (`x.y.z` dưới đây là số phiên bản trên trang đó)
 
 ### A. Máy bị điều khiển (Host)
-1. **Windows:** tải và chạy `ZeroPort.Setup.0.2.0.exe`.
+1. **Windows:** tải và chạy `ZeroPort.Setup.x.y.z.exe`.
    - Vì ứng dụng chưa ký số thương mại, Windows SmartScreen có thể cảnh báo: bấm **More info → Run anyway**.
    - Khi đóng cửa sổ bằng nút `✕`, ZeroPort **không tắt** mà thu nhỏ xuống khay hệ thống (System Tray) để tiếp tục chờ kết nối. Muốn thoát hẳn: chuột phải icon khay hệ thống → **Thoát**.
-2. **macOS:** tải `ZeroPort-0.2.0-arm64.dmg` (Apple Silicon M1/M2/M3/M4) hoặc `ZeroPort-0.2.0.dmg` (Intel).
+2. **macOS 13 trở lên:** tải `ZeroPort-x.y.z-arm64.dmg` (máy Apple Silicon, chip M) hoặc `ZeroPort-x.y.z.dmg` (máy Intel).
    - Kéo **ZeroPort.app** vào thư mục **Applications**.
    - Vì bản macOS ký ad-hoc, mở Terminal chạy lệnh sau trong lần đầu cài:
      ```bash
@@ -39,7 +39,7 @@ Mã ghép cặp chứa khoá bí mật ở phần `#fragment` (không bao giờ 
 1. Trên **máy cần được điều khiển (host)**, mở ZeroPort → mục **Máy này** → bấm **Ghép thiết bị mới**.
 2. Nhập tên gợi nhớ cho thiết bị sẽ điều khiển (ví dụ: `iPhone`, `Laptop`) → bấm **OK**.
 3. Màn hình hiện mã QR và chuỗi mã `v1....`:
-   - **Nếu dùng điện thoại:** quét mã QR → mở link trong Safari/Chrome (hoặc sao chép mã dán vào app Android).
+   - **Nếu dùng điện thoại:** quét mã QR → mở link trong Safari/Chrome (hoặc sao chép mã dán vào app Android). Trên iPhone, mã QR mở trong Safari; nếu bạn dùng ZeroPort đã thêm vào Màn hình chính mà danh sách máy ở đó còn trống, hãy dán mã vào đó.
    - **Nếu dùng máy tính / app khác:** bấm **Sao chép mã**, dán vào ô **Dán mã hoặc link ghép cặp** ở phần **Máy của tôi** trên thiết bị điều khiển → bấm **Thêm**.
 4. Sau khi ghép xong, máy sẽ xuất hiện trong **Máy của tôi** kèm chấm trạng thái:
    - Chấm **xanh (`Trực tuyến`)**: máy host đang bật và sẵn sàng kết nối.
@@ -57,7 +57,7 @@ Mã ghép cặp chứa khoá bí mật ở phần `#fragment` (không bao giờ 
 - **Xác thực 2 lớp (TOTP):**
   1. Bấm **Bật 2FA…**, quét QR bằng Google Authenticator / 1Password / Bitwarden.
   2. Nhập mã 6 số để kích hoạt.
-  3. Từ đó, mỗi lần điều khiển sẽ hỏi thêm mã 6 số (nhớ trong 10 phút cho cùng thiết bị nếu kết nối lại nhanh; tự khoá tạm 15 phút nếu nhập sai 10 lần).
+  3. Từ đó, mỗi lần điều khiển sẽ hỏi thêm mã 6 số (nhớ trong 10 phút cho cùng thiết bị nếu kết nối lại nhanh; mỗi lần hỏi cho nhập tối đa 5 lần trong 3 phút; sai 10 lần trong 15 phút thì tạm khoá). Nếu báo sai mã liên tục, kiểm tra giờ của máy host.
 - **Lịch sử kết nối:** ngay dưới danh sách thiết bị ở mục *Máy này*, mở **Lịch sử kết nối** để xem 50 lần điều khiển gần nhất (giờ bắt đầu, thiết bị, thời lượng). Mỗi lần có thiết bị vào điều khiển, máy host hiện **thông báo** của hệ điều hành; điện thoại rớt mạng rồi nối lại trong vòng 1 phút được tính là cùng một lần, không báo lại.
 - **Cập nhật:** dòng trạng thái của *Máy này* ghi phiên bản đang chạy; khi GitHub có bản mới, nút **Cập nhật x.y.z** hiện ra (máy tự kiểm tra lúc mở app và mỗi 6 giờ).
 - **Máy chủ TURN/STUN:** mặc định để trống (dùng STUN miễn phí, đi P2P trực tiếp). Chỉ cần dán mảng JSON `[{"urls":"turn:...","username":"...","credential":"..."}]` (ví dụ lấy từ Cloudflare Calls/Realtime) nếu bạn hay kết nối qua mạng công ty chặn UDP hoặc 4G CGNAT không nối trực tiếp được.
@@ -68,12 +68,12 @@ Mã ghép cặp chứa khoá bí mật ở phần `#fragment` (không bao giờ 
 
 Trên thẻ máy ở **Máy của tôi**:
 - Bấm **Kết nối** để mở phiên điều khiển.
-- Bấm **`⧉`** để mở phiên ở cửa sổ/tab riêng — dùng khi muốn điều khiển **nhiều máy cùng lúc**.
-- Nếu có từ **2 máy trở lên**, bấm **Tường màn hình** để xem trực tiếp lưới nhiều máy cùng lúc; bấm vào một ô bất kỳ để chuyển sang điều khiển toàn màn hình máy đó.
+- Bấm nút **ô vuông có mũi tên** để mở phiên ở cửa sổ/tab riêng — dùng khi muốn điều khiển **nhiều máy cùng lúc**.
+- Nếu có từ **2 máy trở lên**, bấm **Tường màn hình** để xem trực tiếp lưới nhiều máy cùng lúc; bấm vào một ô bất kỳ để chuyển sang điều khiển toàn màn hình máy đó. Ô ghi *Chưa có hình* là máy đã kết nối nhưng không quay được màn hình (thường gặp trên Mac chưa cấp quyền Screen Recording); ô mờ là hình cũ của máy đã mất kết nối hoặc đang khoá.
 
 ### Thanh công cụ trong phiên
 - **`☰`**: thu gọn/mở thanh công cụ.
-- **`Phím`**: bảng phím bổ trợ giữ (`Ctrl`, `Alt`, `Shift`) và phím đặc biệt (`Esc`, `Tab`, `Del`, `Win`, mũi tên, `Alt+Tab`, `Alt+F4`, `Win+D`, `Task Mgr`, `F1–F12`). Bấm giữ `Ctrl`/`Alt`/`Shift` rồi bấm phím kế tiếp để gửi tổ hợp phím (kể cả từ bàn phím điện thoại).
+- **`Phím`**: bảng phím bổ trợ giữ (`Ctrl`, `Alt`, `Shift`) và phím đặc biệt (`Esc`, `Tab`, `Del`, `Win`, mũi tên, `Home`, `End`, `PgUp`, `PgDn`, `Alt+Tab`, `Alt+F4`, `Win+D`, `Task Mgr`, `F1–F12`). Bấm giữ `Ctrl`/`Alt`/`Shift` rồi bấm phím kế tiếp để gửi tổ hợp phím (kể cả từ bàn phím điện thoại).
 - **`⌨` và `Trackpad`/`Chạm`** *(chỉ hiện trên thiết bị cảm ứng)*: bật/tắt bàn phím ảo (hỗ trợ gõ tiếng Việt Telex/VNI) và chuyển giữa chế độ **Trackpad** (mặc định, dễ bấm chính xác) và **Chạm trực tiếp**.
 - **`Màn hình`** *(chỉ hiện khi host có từ 2 màn hình trở lên)*: chuyển qua lại giữa các màn hình.
 - **`Chất lượng`**:
@@ -100,7 +100,7 @@ Trên thẻ máy ở **Máy của tôi**:
 - **Lấy tệp từ máy chủ:** mở hộp thoại chọn tệp trên màn hình host để bạn bấm chọn và tải về thiết bị điều khiển.
 - **Gửi clipboard → máy chủ / Lấy clipboard ← máy chủ:** trên máy tính/Android Chrome, clipboard tự đồng bộ khi chuyển cửa sổ hoặc nhấn `Ctrl+V`; trên iOS Safari và ứng dụng Android cần bấm tay 2 nút này vì hệ thống chặn đọc/ghi clipboard nền.
 - **Chụp ảnh màn hình:** lưu ảnh PNG ngay về máy điều khiển.
-- **Ghi hình phiên / Dừng ghi:** ghi video phiên điều khiển và tải file `.mkv`/`.webm`/`.mp4` (tuỳ trình duyệt) khi dừng.
+- **Ghi hình phiên / Dừng ghi:** ghi video phiên điều khiển và tải file `.mkv`/`.webm`/`.mp4` (tuỳ trình duyệt) khi dừng. Đóng tab hoặc cửa sổ lúc đang ghi hay đang truyền tệp thì ZeroPort hỏi lại trước; thoát từ khay hệ thống thì mất đoạn đang ghi.
 - **Chế độ riêng tư:** phủ đen toàn bộ màn hình máy host (người ngồi cạnh máy host chỉ thấy màn hình đen, còn bạn vẫn nhìn và điều khiển bình thường).
   - *Lưu ý:* trên Windows, việc **chặn chuột/phím tại chỗ** (`BlockInput`) chỉ có hiệu lực nếu app ZeroPort trên host được chạy bằng quyền Administrator; tổ hợp `Ctrl+Alt+Del` luôn thoát chế độ chặn theo quy định bảo mật của Windows. Khi người điều khiển ngắt kết nối, màn hình đen tự tắt ngay.
 - **Khoá / nguồn…:** gửi lệnh `Khoá máy`, `Đăng xuất`, `Khởi động lại`, `Tắt máy` (có hộp thoại xác nhận cho các lệnh nguồn).
@@ -146,5 +146,6 @@ Trên thẻ máy ở **Máy của tôi**:
    - Windows chặn tiến trình thường gửi chuột/phím vào cửa sổ đang chạy quyền Admin (UIPI). Nếu cần thao tác các cửa sổ này, hãy chạy ZeroPort trên host với quyền Administrator (hoặc qua Task Scheduler).
 3. **iPhone / iPad khi chuyển sang app khác:**
    - iOS tạm dừng kết nối WebRTC khi Safari/PWA xuống nền. Khi bạn quay lại ZeroPort, app sẽ tự kết nối lại ngay.
+   - **Chế độ phong toả (Lockdown Mode)** tắt WebRTC nên ZeroPort không kết nối được và sẽ báo lý do. Muốn dùng thì loại trừ trang này khỏi chế độ đó.
 4. **Supabase gói miễn phí:**
    - Nếu toàn bộ máy host đều tắt liên tục quá **7 ngày**, dự án Supabase dùng cho signaling có thể bị tạm dừng (pause); chỉ cần mở trang quản trị Supabase bấm **Restore** là chạy lại. Khi có ít nhất một host bật, app tự gọi `ping()` định kỳ 6 giờ/lần để giữ dự án hoạt động.
