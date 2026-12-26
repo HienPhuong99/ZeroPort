@@ -412,3 +412,28 @@ test('closing the tab asks first while a recording runs, and only then', () => {
     barDo('close')
   } finally { globalThis.MediaRecorder = Rec }
 })
+
+test('Ctrl+V takes the text from the paste event: Firefox and Safari let a page read the clipboard in no other way', async () => {
+  reset()
+  let local = 'cũ'
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { readText: async () => local } })
+  try {
+    openSession({ hostId: 'h1', devId: 'd1', name: 'PC', keys: {}, added: 0 }, () => {})
+    let stopped = 0
+    const ev = { key: 'v', code: 'KeyV', keyCode: 86, ctrlKey: true, preventDefault: () => stopped++ }
+    const seen = () => sent.splice(0).filter((m) => m.t === 'k' || m.t === 'clip').map((m) => m.s ?? m.c + (m.d ? '+' : '-'))
+    await flush()
+    seen()
+    winDispatch('keydown', ev)
+    assert.equal(stopped, 0) // stopping the key would stop the paste event
+    winDispatch('paste', { clipboardData: { getData: () => 'chép từ trang khác' }, preventDefault: () => stopped++ })
+    winDispatch('keyup', ev)
+    await flush()
+    assert.deepEqual(seen(), ['chép từ trang khác', 'KeyV+', 'KeyV-']) // the text gets there before the key
+    local = 'đọc thẳng'
+    winDispatch('keydown', ev) // no paste event came
+    await new Promise((r) => setTimeout(r, 130))
+    assert.deepEqual(seen(), ['đọc thẳng', 'KeyV+'])
+    barDo('close')
+  } finally { delete globalThis.navigator.clipboard }
+})

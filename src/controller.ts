@@ -45,6 +45,7 @@ export function connect(host: HostEntry, on: Events): Remote {
 
   function dial(initialState: ConnState = 'connecting') {
     if (closed) return
+    if (!globalThis.RTCPeerConnection) return on.state('rejected', 'Trình duyệt này không có hoặc đang chặn WebRTC nên không kết nối được. Trên iPhone, hãy tắt Chế độ phong toả (Lockdown Mode) cho trang này.')
     teardown()
     sid = b64(rand(16))
     authed = false

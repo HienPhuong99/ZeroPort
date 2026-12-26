@@ -422,9 +422,9 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     const s = clipRemote
     await navigator.clipboard?.writeText(s).then(() => { clipLocal = s; clipOwed = s !== clipRemote }, () => {})
   }
-  async function pushClip(loud = false) {
+  async function pushClip(loud = false, pasted?: string) {
     try {
-      const t: string = (window as any).zpAndroid?.clipRead?.() ?? await navigator.clipboard.readText()
+      const t: string = pasted ?? (window as any).zpAndroid?.clipRead?.() ?? await navigator.clipboard.readText()
       // Nothing was copied here since the host's text came in: ours is the older one and must not overwrite it.
       if (clipOwed && !loud && (!clipLocal || t === clipLocal)) return await takeClip()
       clipLocal = t
@@ -435,6 +435,16 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     } catch { if (loud) say('Trình duyệt không cho đọc clipboard') }
   }
   addEventListener('focus', () => void pushClip(), sig)
+  // Ctrl+V: the browser hands the text over with its paste event. Firefox and Safari let a page read the clipboard in no other
+  // way without asking. ponytail: no event within 100 ms (none seen so far): read the clipboard as before.
+  let gotPaste: ((text?: string) => void) | null = null
+  const pasteText = () => new Promise<string | undefined>((res) => { gotPaste = res; setTimeout(res, 100) })
+  addEventListener('paste', (e) => {
+    if (!gotPaste) return
+    e.preventDefault() // not into the hidden keyboard field as well
+    gotPaste(e.clipboardData?.getData('text/plain'))
+    gotPaste = null
+  }, sig)
 
   // ---- keyboard -----------------------------------------------------------------------------------
   const held = new Set<string>(), sticky = new Set<string>()
@@ -463,8 +473,9 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     // The OK button of a TV remote is an Enter without a code.
     const code = e.code || (/^(Backspace|Enter)$/.test(e.key) ? e.key : '')
     if (!code) return
-    e.preventDefault()
-    gate = gate.then(() => (paste ? pushClip() : undefined)).then(() => {
+    if (!paste) e.preventDefault()
+    const text = paste ? pasteText() : null
+    gate = gate.then(async () => { if (text) await pushClip(false, await text) }).then(() => {
       key(code, d)
       if (!d && sticky.size && !MODS.some(([, c]) => c === code)) releaseAll()
     })
