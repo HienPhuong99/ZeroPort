@@ -199,6 +199,9 @@ dialog label.check { display: flex; gap: 8px; align-items: center; color: var(--
 .proclist th, .proclist td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); }
 .proclist th { position: sticky; top: 0; background: var(--surface); color: var(--dim); font-weight: 500; }
 #term-out { margin: 12px 0; padding: 12px; background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; height: 50vh; overflow: auto; font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+#term-in { flex-wrap: wrap; }
+#term-in input { flex: 1 1 200px; } /* on a phone the buttons go below it, not on top of its room */
+#term-in button { flex: none; }
 .witem { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .witem .sub { color: var(--muted); font-size: 12px; font-family: var(--mono); }
 
@@ -398,6 +401,12 @@ button.sw::before { content: ""; display: block; width: 14px; height: 14px; marg
 .wname { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wstat { color: #a2a6ad; flex: none; font-variant-numeric: tabular-nums; }
 
+/* Narrow phones: the name and Kết nối on one line, the three small buttons below. Beside them only "M…" was left of a name. */
+@media (max-width: 400px) {
+  .card[data-host] { flex-wrap: wrap; }
+  .card[data-host] .grow { flex-basis: calc(100% - 114px); }
+  .card[data-host] [data-act=pop] { margin-left: auto; }
+}
 @media (max-width: 600px) {
   body { padding: max(16px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom)); }
   h2, .head { margin-top: 24px; }
