@@ -52,15 +52,39 @@ export function link(hostId: string, announce?: { name: string }): Link {
     l!.online = on
     presFns.forEach((fn) => fn(on))
   }
+  const post = (s: EventSource, env: Envelope) => void fetch(s.url.replace(/\?.*/, ''), { method: 'POST', body: JSON.stringify(env), headers: { 'content-type': 'text/plain' } }).catch(() => {})
+  const asked = new Set<EventSource>() // streams that brought nothing since the last hello
+  const listen = (i: number, url: string, hello?: Envelope) => {
+    const s = (sources[i] = new EventSource(url))
+    s.onopen = () => {
+      asked.delete(s)
+      const was = l!.online
+      presence()
+      if (hello && was) { asked.add(s); post(s, hello) } // else: coming online makes the controller say a new one
+      hello = undefined
+    }
+    s.onerror = () => {
+      hello = undefined
+      presence()
+      // The browser reconnects after a lost connection, but gives up for good on any other answer: a Wi-Fi login
+      // page, another device that got this address meanwhile, or a host with too many streams.
+      if (s.readyState === EventSource.CLOSED) setTimeout(() => { if (sources[i] === s) listen(i, url) }, 10_000)
+    }
+    s.onmessage = (e) => { asked.delete(s); try { deliver(JSON.parse(e.data)) } catch {} }
+  }
   l = {
     online: false,
     send(env) {
       void ch.send({ type: 'broadcast', event: 'm', payload: env })
       if (announce) zp?.lanSend(env)
-      for (const s of sources) {
-        if (s.readyState !== EventSource.OPEN) continue
-        void fetch(s.url.replace(/\?.*/, ''), { method: 'POST', body: JSON.stringify(env), headers: { 'content-type': 'text/plain' } }).catch(() => {})
-      }
+      sources.forEach((s, i) => {
+        // After a network change a phone can hold a dead stream that still says OPEN: the hello gets out, the answer
+        // never comes in. One begun while the phone slept waits ever longer to connect. Nothing since the last hello:
+        // listen anew first.
+        if (env.t === 'hello' && asked.delete(s)) { s.close(); return listen(i, s.url, env) }
+        if (env.t === 'hello') asked.add(s)
+        if (s.readyState === EventSource.OPEN) post(s, env)
+      })
     },
     onMsg: (fn) => (msgFns.add(fn), () => msgFns.delete(fn)),
     onPresence: (fn) => (presFns.add(fn), fn(l!.online), () => presFns.delete(fn)),
@@ -70,18 +94,8 @@ export function link(hostId: string, announce?: { name: string }): Link {
       if (key === lanKey) return
       lanKey = key
       sources.splice(0).forEach((s) => s.close())
-      const open = (a: string, i: number) => {
-        const s = (sources[i] = new EventSource(`http://${a}/m?d=${encodeURIComponent(devId)}`))
-        s.onopen = presence
-        s.onerror = () => {
-          presence()
-          // The browser reconnects after a lost connection, but gives up for good on any other answer: a Wi-Fi login
-          // page, another device that got this address meanwhile, or a host with too many streams.
-          if (s.readyState === EventSource.CLOSED) setTimeout(() => { if (sources[i] === s) open(a, i) }, 10_000)
-        }
-        s.onmessage = (e) => { try { deliver(JSON.parse(e.data)) } catch {} }
-      }
-      list.forEach(open)
+      asked.clear()
+      list.forEach((a, i) => listen(i, `http://${a}/m?d=${encodeURIComponent(devId)}`))
       presence()
     },
   }

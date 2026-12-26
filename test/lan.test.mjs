@@ -40,7 +40,9 @@ test('envelopes, per-device SSE, malformed requests, per-address limit', async (
     await sleep(100)
     assert.deepEqual(seen, [env])
 
-    const a = sse(port, 'AAAAAAAAAAA'), b = sse(port, 'BBBBBBBBBBB')
+    const a = sse(port, 'AAAAAAAAAAA')
+    while (!a.status) await sleep(20) // a has to be the oldest stream
+    const b = sse(port, 'BBBBBBBBBBB')
     await sleep(200)
     lan.send({ v: 1, to: 'c', d: 'AAAAAAAAAAA', t: 'offer', iv: '1', ct: 'x' })
     await sleep(200)
