@@ -132,18 +132,20 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
     say(fails, ms)
   }
   const sayProgress = (text: string, ms?: number) => { if (Date.now() >= failsUntil) say(text, ms) }
-  let picLate = false, picTimer = 0
+  let picLate = false, picLost = false, picTimer = 0
   function paintVeil() {
     const lockedNow = conn === 'connected' && hostLocked
+    const lost = conn === 'connected' && picLost // the last picture stays in the video: it must not look live
     // The first picture takes the host a second or two; it may also never come (no permission to record the screen).
     const noPic = conn === 'connected' && !video.videoWidth
     clearTimeout(picTimer)
     if (!noPic) picLate = false
     else if (!picLate) picTimer = window.setTimeout(() => { picLate = true; paintVeil() }, 8000)
-    veil.hidden = conn === 'connected' && !hostLocked && !noPic
-    veil.dataset.spin = (conn === 'connecting' || conn === 'offline' || noPic && !picLate) ? '1' : ''
+    veil.hidden = conn === 'connected' && !hostLocked && !noPic && !lost
+    veil.dataset.spin = (conn === 'connecting' || conn === 'offline' || lost || noPic && !picLate) ? '1' : ''
     veilMsg.textContent = lockedNow
       ? 'Máy chủ đang ở màn hình khoá. Bản này chưa điều khiển được màn hình khoá — cần mở khoá tại máy.'
+      : lost ? 'Máy chủ mất hình — đang thử lấy lại. Terminal và gửi tệp vẫn dùng được.'
       : connDetail && conn !== 'otp' ? connDetail : { connecting: 'Đang kết nối…', offline: 'Máy chủ không phản hồi — đang thử lại…', connected: picLate ? 'Máy chủ chưa gửi hình. Terminal và gửi tệp vẫn dùng được.' : 'Đang lấy hình…', rejected: 'Bị từ chối', closed: '', otp: 'Chờ mã xác thực 2 lớp…' }[conn]
     if (conn === 'otp') {
       $('#otpmsg').textContent = connDetail || 'Mở ứng dụng xác thực (Google Authenticator, …) và nhập mã 6 số của ZeroPort.'
@@ -163,7 +165,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
 
   const remote: Remote = connect(host, {
     state(s, detail) {
-      conn = s; connDetail = detail ?? ''; paintVeil()
+      conn = s; connDetail = detail ?? ''; picLost = false; paintVeil()
       // Every (re)connection is a new session on the host and starts at its default quality.
       if (s === 'connected' && qName) remote.send({ t: 'quality', ...QUALITY[qName] })
       if (s === 'connected' && termActive) { // the old shell ended with the old connection
@@ -198,6 +200,7 @@ export function openSession(host: HostEntry, onClose: () => void, qName = host.p
           displays = m.displays; display = m.display; $('[data-a=screen]').hidden = displays.length < 2
         }
         if (typeof m.locked === 'boolean') { hostLocked = m.locked; paintVeil() }
+        if (typeof m.picture === 'boolean') { picLost = !m.picture; paintVeil() }
         if (typeof m.platform === 'string') platform = m.platform
         if (typeof m.audio === 'boolean') noAudio = !m.audio
         if (typeof m.privacy === 'boolean' && m.privacy !== privacyOn) {

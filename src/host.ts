@@ -553,6 +553,7 @@ function recover(ms: number, dead?: MediaStream) {
     if (moving) return recover(5000, dead) // somebody is switching the display just now: look again when that is over
     recapture(!!dead && dead === capture).then(async () => tellAll({ t: 'state', ...(await zp.displays()) })).catch((e) => {
       console.warn('recapture', e)
+      tellAll({ t: 'state', picture: false }) // every time: somebody may have connected since
       if (ms < 5000) tellAll({ t: 'note', ms: 8000, s: 'Máy chủ mất hình — đang thử lấy lại…' })
       recover(5000, dead)
     })
@@ -729,7 +730,7 @@ async function attachMedia(s: Session) {
   if (!sessions.has(s.sid)) return releaseCapture()
   const sound = at?.readyState === 'live'
   if (sound) await s.audio.replaceTrack(at)
-  tell(s, { t: 'state', audio: sound })
+  tell(s, { t: 'state', audio: sound, picture: true })
   if (!sessions.has(s.sid)) return releaseCapture()
   await tune(s)
 }
